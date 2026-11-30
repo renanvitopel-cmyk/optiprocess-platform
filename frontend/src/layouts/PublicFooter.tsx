@@ -10,6 +10,7 @@ export function PublicFooter() {
         <div>
           <Logo variant="light" size="lg" />
           <p className="mt-4 text-sm text-navy-300">{company.fullName}</p>
+          <p className="mt-2 text-sm text-navy-300">CNPJ {company.cnpj}</p>
         </div>
 
         <div>
@@ -59,7 +60,7 @@ export function PublicFooter() {
         </div>
       </div>
       <div className="border-t border-white/10 py-4 text-center text-xs text-navy-400">
-        © {new Date().getFullYear()} {company.name}. Todos os direitos reservados.
+        © {new Date().getFullYear()} {company.name} · CNPJ {company.cnpj}. Todos os direitos reservados.
       </div>
     </footer>
   );

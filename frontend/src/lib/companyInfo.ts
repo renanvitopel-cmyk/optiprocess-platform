@@ -7,7 +7,8 @@ export const company = {
   fullName: "OptiProcess Instalação, Manutenção Elétrica, Eletrônica e Instrumentação",
   address: "Rua Cuba, 212 - Vila Barcelona - Sorocaba/SP - CEP 18025-540",
   phoneDisplay: "(15) 99119-8557",
-  email: "contatooptprocess@gmail.com",
+  cnpj: "70.200.495/0001-88",
+  email: "comercial@optiprocess.com.br",
   mission:
     "Prover soluções inovadoras em serviços elétricos, instrumentação, manutenção elétrica preventiva e corretiva, assegurando a máxima disponibilidade e segurança das instalações industriais e comerciais, com foco na excelência técnica e na satisfação do cliente.",
   vision:

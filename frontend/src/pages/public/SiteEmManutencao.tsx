@@ -64,7 +64,7 @@ export function SiteEmManutencao({ whatsappNumber }: { whatsappNumber?: string }
       </main>
 
       <footer className="relative px-5 pb-6 text-center text-xs text-navy-400">
-        {company.fullName} · {company.address}
+        {company.fullName} · CNPJ {company.cnpj} · {company.address}
       </footer>
     </div>
   );

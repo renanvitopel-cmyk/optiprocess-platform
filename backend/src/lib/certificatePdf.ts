@@ -40,6 +40,7 @@ export interface CertificateData {
   company: {
     name: string;
     fullName: string;
+    cnpj: string;
     address: string;
     phone: string;
     email: string;
@@ -529,7 +530,7 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     y = blockY + Math.max(sigH, qrSize) + 12;
     const emW = 300;
     doc.font(FONT).fontSize(7.5);
-    const emLines = [company.address, `${company.phone}  |  ${company.email}`];
+    const emLines = [`CNPJ ${company.cnpj}`, company.address, `${company.phone}  |  ${company.email}`];
     const emH = 22 + emLines.reduce((acc, l) => acc + doc.heightOfString(l, { width: emW - 20 }) + 1, 0) + 8;
     doc.roundedRect(MARGIN, y, emW, emH, 6).lineWidth(0.9).strokeColor(BORDER).stroke();
     doc.font(FONT_BOLD).fontSize(8.5).fillColor(NAVY).text(company.fullName, MARGIN + 10, y + 8, { width: emW - 20 });

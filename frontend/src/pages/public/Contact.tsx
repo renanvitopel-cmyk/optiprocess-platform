@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, MapPin, Phone, Mail, MessageCircle } from "lucide-react";
+import { CheckCircle2, MapPin, Phone, Mail, MessageCircle, Building2 } from "lucide-react";
 import { TextInput, TextareaInput } from "../../components/form/Field";
 import { submitPublicQuote } from "../../api/publicApi";
 import { getPublicConfig } from "../../api/publicApi";
@@ -61,6 +61,7 @@ export default function Contact() {
             <ContactRow icon={MapPin} text={company.address} />
             <ContactRow icon={Phone} text={company.phoneDisplay} />
             <ContactRow icon={Mail} text={company.email} />
+            <ContactRow icon={Building2} text={`CNPJ ${company.cnpj}`} />
             {config?.whatsappNumber && (
               <a
                 href={buildWhatsAppLink(config.whatsappNumber, "Olá! Gostaria de falar com a OptiProcess.")}

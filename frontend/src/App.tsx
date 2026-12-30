@@ -1,11 +1,12 @@
 import { Suspense } from "react";
 import { lazyPagina } from "./lib/lazyPagina";
-import { Routes, Route } from "react-router-dom";
+import { Navigate, Routes, Route } from "react-router-dom";
 import { CartProvider } from "./cart/CartContext";
 import { ToastProvider } from "./components/Toast";
 import { ProtectedRoute } from "./auth/ProtectedRoute";
 import { FullPageSpinner } from "./components/Spinner";
 import { ScrollToTop } from "./components/ScrollToTop";
+import { PRODUTOS_NO_SITE } from "./lib/companyInfo";
 
 import { PublicLayout } from "./layouts/PublicLayout";
 
@@ -86,9 +87,9 @@ export default function App() {
               <Route path="/empresa" element={<Company />} />
               <Route path="/servicos" element={<Services />} />
               <Route path="/servicos/:slug" element={<ServiceDetail />} />
-              <Route path="/produtos" element={<Products />} />
-              <Route path="/produtos/:idOrSlug" element={<ProductDetail />} />
-              <Route path="/carrinho" element={<Cart />} />
+              <Route path="/produtos" element={PRODUTOS_NO_SITE ? <Products /> : <Navigate to="/" replace />} />
+              <Route path="/produtos/:idOrSlug" element={PRODUTOS_NO_SITE ? <ProductDetail /> : <Navigate to="/" replace />} />
+              <Route path="/carrinho" element={PRODUTOS_NO_SITE ? <Cart /> : <Navigate to="/" replace />} />
               <Route path="/orcamento" element={<RequestQuote />} />
               <Route path="/contato" element={<Contact />} />
               <Route path="/validar-certificado" element={<ValidateCertificate />} />

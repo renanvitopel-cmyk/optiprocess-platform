@@ -12,6 +12,8 @@ export default function ServiceDetail() {
 
   const ctaLink = service.ctaTo ?? `/orcamento?servico=${service.serviceCategory}`;
   const isCatalog = !!service.ctaTo;
+  // Material e' fornecimento, nao servico: os textos mudam mesmo com o catalogo escondido.
+  const isMaterial = service.slug === "material-eletrico";
 
   return (
     <div>
@@ -26,7 +28,7 @@ export default function ServiceDetail() {
       <section className="section-y bg-white">
         <div className="container-page grid gap-10 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <h2 className="text-xl font-bold text-navy-900">{isCatalog ? "O que fornecemos" : "O que fazemos"}</h2>
+            <h2 className="text-xl font-bold text-navy-900">{isMaterial ? "O que fornecemos" : "O que fazemos"}</h2>
             <ul className="mt-4 space-y-3">
               {service.items.map((item) => (
                 <li key={item} className="flex items-start gap-3 text-graphite-700">
@@ -38,7 +40,7 @@ export default function ServiceDetail() {
           </div>
 
           <div className="card h-fit p-6">
-            <h3 className="font-bold text-navy-900">{isCatalog ? "Precisa de material?" : "Precisa deste serviço?"}</h3>
+            <h3 className="font-bold text-navy-900">{isMaterial ? "Precisa de material?" : "Precisa deste serviço?"}</h3>
             <p className="mt-2 text-sm text-graphite-500">
               {isCatalog
                 ? "Veja o catálogo e monte seu pedido de orçamento, ou fale com nossa equipe sobre o item que procura."

@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { MapPin, Phone, Mail } from "lucide-react";
-import { company, serviceLines } from "../lib/companyInfo";
+import { company, PRODUTOS_NO_SITE, serviceLines } from "../lib/companyInfo";
 import { Logo } from "../components/Logo";
 
 export function PublicFooter() {
@@ -32,9 +32,11 @@ export function PublicFooter() {
             <li>
               <Link to="/empresa" className="hover:text-safety-yellow">Sobre a empresa</Link>
             </li>
-            <li>
-              <Link to="/produtos" className="hover:text-safety-yellow">Produtos</Link>
-            </li>
+            {PRODUTOS_NO_SITE && (
+              <li>
+                <Link to="/produtos" className="hover:text-safety-yellow">Produtos</Link>
+              </li>
+            )}
             <li>
               <Link to="/validar-certificado" className="hover:text-safety-yellow">Validar certificado</Link>
             </li>

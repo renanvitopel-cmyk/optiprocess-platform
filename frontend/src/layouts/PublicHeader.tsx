@@ -5,12 +5,13 @@ import { useAuth } from "../auth/AuthContext";
 import { homeForRole } from "../auth/ProtectedRoute";
 import { useCart } from "../cart/CartContext";
 import { Logo } from "../components/Logo";
+import { PRODUTOS_NO_SITE } from "../lib/companyInfo";
 
 const NAV_LINKS = [
   { to: "/", label: "Início" },
   { to: "/empresa", label: "Empresa" },
   { to: "/servicos", label: "Serviços" },
-  { to: "/produtos", label: "Produtos" },
+  ...(PRODUTOS_NO_SITE ? [{ to: "/produtos", label: "Produtos" }] : []),
   { to: "/contato", label: "Contato" },
 ];
 
@@ -42,14 +43,16 @@ export function PublicHeader() {
         </nav>
 
         <div className="hidden items-center gap-3 xl:flex">
-          <Link to="/carrinho" className="relative text-navy-100 hover:text-safety-yellow" aria-label="Carrinho">
-            <ShoppingCart className="h-5 w-5" />
-            {totalItems > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full bg-safety-yellow text-[10px] font-bold text-navy-950">
-                {totalItems}
-              </span>
-            )}
-          </Link>
+          {PRODUTOS_NO_SITE && (
+            <Link to="/carrinho" className="relative text-navy-100 hover:text-safety-yellow" aria-label="Carrinho">
+              <ShoppingCart className="h-5 w-5" />
+              {totalItems > 0 && (
+                <span className="absolute -right-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full bg-safety-yellow text-[10px] font-bold text-navy-950">
+                  {totalItems}
+                </span>
+              )}
+            </Link>
+          )}
           <Link to="/orcamento" className="btn-primary btn-sm">
             Solicitar orçamento
           </Link>
@@ -89,9 +92,11 @@ export function PublicHeader() {
                 {link.label}
               </NavLink>
             ))}
-            <Link to="/carrinho" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-navy-100">
-              Carrinho {totalItems > 0 && `(${totalItems})`}
-            </Link>
+            {PRODUTOS_NO_SITE && (
+              <Link to="/carrinho" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-navy-100">
+                Carrinho {totalItems > 0 && `(${totalItems})`}
+              </Link>
+            )}
             <Link to="/orcamento" onClick={() => setOpen(false)} className="btn-primary btn-sm mt-2 justify-center">
               Solicitar orçamento
             </Link>

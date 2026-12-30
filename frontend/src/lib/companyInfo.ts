@@ -5,7 +5,7 @@
 export const company = {
   name: "OptiProcess",
   fullName: "OptiProcess Instalação, Manutenção Elétrica, Eletrônica e Instrumentação",
-  address: "Rua Cuba, 212 - Vila Barcelona - Sorocaba/SP - CEP 18025-540",
+  address: "Rua Cuba, 214 - Vila Barcelona - Sorocaba/SP - CEP 18025-540",
   phoneDisplay: "(15) 99119-8557",
   cnpj: "70.200.495/0001-88",
   email: "comercial@optiprocess.com.br",
@@ -14,6 +14,11 @@ export const company = {
   vision:
     "Consolidar-se como a parceira tecnológica de referência no setor industrial e comercial, tornando-se a primeira escolha para soluções de manutenção elétrica, destacando-se pela excelência operacional, segurança absoluta e capacidade de atender às necessidades do mercado.",
 };
+
+// Catalogo de produtos no site publico. Desligado a pedido da empresa (30/12/2026) enquanto
+// nao ha produtos cadastrados: some do menu, rodape, inicio e carrinho, e /produtos leva ao
+// inicio. Para voltar a mostrar, basta trocar para true. A gestao de produtos nao muda.
+export const PRODUTOS_NO_SITE: boolean = false;
 
 export interface Differential {
   title: string;
@@ -112,8 +117,8 @@ export const serviceLines: ServiceLine[] = [
     title: "Material Elétrico e Instrumentação",
     shortDescription: "Material elétrico, eletrônico, de automação e de instrumentação.",
     serviceCategory: "OTHER",
-    ctaLabel: "Ver catálogo de produtos",
-    ctaTo: "/produtos",
+    ctaLabel: PRODUTOS_NO_SITE ? "Ver catálogo de produtos" : "Orçar material",
+    ctaTo: PRODUTOS_NO_SITE ? "/produtos" : undefined,
     items: [
       "Material elétrico",
       "Material eletrônico",

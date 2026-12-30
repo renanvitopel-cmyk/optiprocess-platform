@@ -1,18 +1,13 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ShieldCheck, BadgeCheck, FileWarning, Zap, Star, Package, MapPin } from "lucide-react";
-import { company, differentials, serviceLines } from "../../lib/companyInfo";
+import { company, differentials, PRODUTOS_NO_SITE, serviceLines } from "../../lib/companyInfo";
 import { listProducts } from "../../api/products";
 import { formatCurrency } from "../../lib/format";
 import { InlineSpinner } from "../../components/Spinner";
 import { PainelDeServicos } from "../../components/PainelDeServicos";
 
 export default function Home() {
-  const { data: featured, isLoading } = useQuery({
-    queryKey: ["public-products", "featured"],
-    queryFn: () => listProducts({ featured: true, pageSize: 4 }),
-  });
-
   return (
     <div>
       <section className="relative overflow-hidden bg-navy-950 text-white">
@@ -73,7 +68,7 @@ export default function Home() {
               icon={Package}
               title="Material elétrico"
               description="Material elétrico, eletrônico, de automação e de instrumentação."
-              to="/produtos"
+              to={PRODUTOS_NO_SITE ? "/produtos" : "/servicos/material-eletrico"}
             />
           </div>
         </div>
@@ -118,42 +113,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="section-y bg-white">
-        <div className="container-page">
-          <div className="flex items-end justify-between">
-            <div>
-              <h2 className="text-2xl font-bold text-navy-900 sm:text-3xl">Produtos em destaque</h2>
-              <p className="mt-2 text-graphite-500">Material elétrico, eletrônico, automação e instrumentação.</p>
-            </div>
-            <Link to="/produtos" className="hidden text-sm font-medium text-navy-700 hover:underline sm:inline">
-              Ver catálogo completo
-            </Link>
-          </div>
-
-          {isLoading && <InlineSpinner label="Carregando produtos..." />}
-
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {featured?.items.map((product) => (
-              <Link key={product.id} to={`/produtos/${product.slug}`} className="card overflow-hidden transition-shadow hover:shadow-md">
-                <div className="flex h-32 items-center justify-center bg-navy-50 text-navy-300">
-                  <Star className="h-8 w-8" />
-                </div>
-                <div className="p-4">
-                  <p className="text-xs uppercase tracking-wide text-graphite-400">{product.brand}</p>
-                  <h3 className="mt-1 line-clamp-2 text-sm font-semibold text-navy-900">{product.name}</h3>
-                  <p className="mt-2 font-bold text-navy-800">
-                    {product.priceOnRequest ? "Sob consulta" : formatCurrency(product.price)}
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
-
-          <Link to="/produtos" className="btn-outline mt-6 w-full justify-center sm:hidden">
-            Ver catálogo completo
-          </Link>
-        </div>
-      </section>
+      {PRODUTOS_NO_SITE && <ProdutosEmDestaque />}
 
       <section className="section-y bg-safety-yellow">
         <div className="container-page flex flex-col items-center gap-4 text-center">
@@ -168,6 +128,52 @@ export default function Home() {
         </div>
       </section>
     </div>
+  );
+}
+
+function ProdutosEmDestaque() {
+  const { data: featured, isLoading } = useQuery({
+    queryKey: ["public-products", "featured"],
+    queryFn: () => listProducts({ featured: true, pageSize: 4 }),
+  });
+
+  return (
+    <section className="section-y bg-white">
+      <div className="container-page">
+        <div className="flex items-end justify-between">
+          <div>
+            <h2 className="text-2xl font-bold text-navy-900 sm:text-3xl">Produtos em destaque</h2>
+            <p className="mt-2 text-graphite-500">Material elétrico, eletrônico, automação e instrumentação.</p>
+          </div>
+          <Link to="/produtos" className="hidden text-sm font-medium text-navy-700 hover:underline sm:inline">
+            Ver catálogo completo
+          </Link>
+        </div>
+
+        {isLoading && <InlineSpinner label="Carregando produtos..." />}
+
+        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {featured?.items.map((product) => (
+            <Link key={product.id} to={`/produtos/${product.slug}`} className="card overflow-hidden transition-shadow hover:shadow-md">
+              <div className="flex h-32 items-center justify-center bg-navy-50 text-navy-300">
+                <Star className="h-8 w-8" />
+              </div>
+              <div className="p-4">
+                <p className="text-xs uppercase tracking-wide text-graphite-400">{product.brand}</p>
+                <h3 className="mt-1 line-clamp-2 text-sm font-semibold text-navy-900">{product.name}</h3>
+                <p className="mt-2 font-bold text-navy-800">
+                  {product.priceOnRequest ? "Sob consulta" : formatCurrency(product.price)}
+                </p>
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        <Link to="/produtos" className="btn-outline mt-6 w-full justify-center sm:hidden">
+          Ver catálogo completo
+        </Link>
+      </div>
+    </section>
   );
 }
 

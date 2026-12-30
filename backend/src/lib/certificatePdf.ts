@@ -10,6 +10,7 @@ import type {
   Instrument,
   User,
 } from "@prisma/client";
+import { rangeIndicators, resultDecimals, round } from "./metrology";
 
 /**
  * Monta o Certificado de Calibracao da OptiProcess.
@@ -29,7 +30,11 @@ export interface CertificateData {
     client: Client;
     instrument: Instrument;
     technician: Pick<User, "id" | "name">;
-    points: (CalibrationPoint & { readings: CalibrationReading[] })[];
+    points: (CalibrationPoint & {
+      readings: CalibrationReading[];
+      /** Unidade propria do ponto cadastrado no ativo, quando houver. */
+      instrumentCalibrationPoint?: { unit: string | null } | null;
+    })[];
     standards: CalibrationStandard[];
   };
   /** Fotos ja baixadas do storage, na ordem em que devem aparecer. */
@@ -133,6 +138,18 @@ function num(v: number | null | undefined, digits = 3): string {
   return v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: digits });
 }
 
+/** Numero com casas fixas, para a coluna ficar alinhada. Sem "-0,00". */
+function fixed(v: number | null | undefined, digits: number, maxDigits = digits): string {
+  if (v === null || v === undefined) return "-";
+  const zero = Math.abs(v) < 0.5 * 10 ** -maxDigits;
+  return (zero ? 0 : v).toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: maxDigits });
+}
+
+/** Quantas casas decimais um valor digitado tem (0,05 -> 2). */
+function decimalsOf(v: number): number {
+  return Math.min(6, (String(round(v)).split(".")[1] ?? "").length);
+}
+
 /** Endereco do cliente numa linha so, pulando o que nao foi cadastrado. */
 function clientAddress(c: Client): string {
   const rua = [c.addressStreet, c.addressNumber].filter(Boolean).join(", ");
@@ -156,7 +173,13 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     const client = cal.client;
     const resultLabel = RESULT_LABELS[cal.result] ?? cal.result;
     const resultColor = RESULT_COLORS[cal.result] ?? GRAPHITE;
-    const unit = instrument.unit ? ` (${instrument.unit})` : "";
+    // Uma unidade so: vai no cabecalho das tabelas. Pontos com unidades diferentes (°C e kg na
+    // mesma maquina): cada um leva a sua ao lado do nome.
+    const unitOf = (p: (typeof cal.points)[number]) => p.instrumentCalibrationPoint?.unit || instrument.unit || "";
+    const units = [...new Set(cal.points.map(unitOf))];
+    const singleUnit = units.length === 1 ? units[0] : "";
+    const mixedUnits = units.length > 1;
+    const unit = singleUnit ? ` (${singleUnit})` : "";
 
     let y = MARGIN;
 
@@ -184,7 +207,8 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
       const head = `${n}- ${title}:`;
       doc.font(FONT_BOLD).fontSize(9);
       const h = doc.heightOfString(text ? `${head} ${text}` : head, { width: CONTENT_W });
-      ensure(h + 4);
+      // Titulo sem texto na linha leva junto o comeco do que vem abaixo: nunca sozinho no pe.
+      ensure(text ? h + 4 : h + 75);
       if (text) {
         doc.fillColor(NAVY).text(`${head} `, MARGIN, y, { width: CONTENT_W, continued: true });
         doc.font(FONT).fontSize(8.5).fillColor(INK).text(text, { width: CONTENT_W });
@@ -209,20 +233,30 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     /**
      * Tabela de cabecalho claro, linhas zebradas e borda arredondada. Na quebra de pagina
      * fecha a borda do trecho atual e repete o cabecalho no topo da pagina seguinte.
-     * align: alinhamento por coluna; colColor: cor da celula (ex.: resultado do ponto).
+     * align: alinhamento por coluna; colColor: cor da celula (ex.: resultado do ponto);
+     * groups: linha acima do cabecalho juntando colunas (ex.: "1º ciclo"); dense: margens e
+     * letra menores, para tabelas de muitas colunas.
      */
     const table = (
       headers: string[],
       rows: string[][],
       widths: number[],
-      opts: { align?: ("left" | "center")[]; colColor?: (row: string[], col: number) => string | undefined } = {},
+      opts: {
+        align?: ("left" | "center")[];
+        colColor?: (row: string[], col: number) => string | undefined;
+        groups?: { label: string; span: number }[];
+        dense?: boolean;
+      } = {},
     ) => {
+      const cellPad = opts.dense ? 2 : 4;
+      const bodySize = opts.dense ? 7.5 : 8;
+      const groupH = opts.groups ? 14 : 0;
       const total = widths.reduce((a, b) => a + b, 0);
       const w = widths.map((x) => (x / total) * CONTENT_W);
       const alignOf = (i: number) => opts.align?.[i] ?? "left";
 
       doc.font(FONT_BOLD).fontSize(7);
-      const headerH = Math.max(18, ...headers.map((h, i) => doc.heightOfString(h, { width: w[i] - 8 }) + 9));
+      const headerH = Math.max(18, ...headers.map((h, i) => doc.heightOfString(h, { width: w[i] - cellPad * 2 }) + 9));
       let segmentTop = y;
 
       const closeSegment = () => {
@@ -231,25 +265,39 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
       const drawHeader = () => {
         segmentTop = y;
         doc.save();
-        doc.roundedRect(MARGIN, y, CONTENT_W, headerH + 5, 5).clip();
-        doc.rect(MARGIN, y, CONTENT_W, headerH).fillColor(TINT).fill();
+        doc.roundedRect(MARGIN, y, CONTENT_W, groupH + headerH + 5, 5).clip();
+        doc.rect(MARGIN, y, CONTENT_W, groupH + headerH).fillColor(TINT).fill();
         doc.restore();
         doc.font(FONT_BOLD).fontSize(7).fillColor(NAVY);
         let x = MARGIN;
+        if (opts.groups) {
+          let col = 0;
+          for (const g of opts.groups) {
+            const gw = w.slice(col, col + g.span).reduce((acc, v) => acc + v, 0);
+            if (g.label) {
+              doc.text(g.label, x + 2, y + 4, { width: gw - 4, align: "center" });
+              doc.moveTo(x + 3, y + groupH).lineTo(x + gw - 3, y + groupH).lineWidth(0.6).strokeColor(BORDER).stroke();
+            }
+            x += gw;
+            col += g.span;
+          }
+          y += groupH;
+          x = MARGIN;
+        }
         headers.forEach((h, i) => {
-          const th = doc.heightOfString(h, { width: w[i] - 8 });
-          doc.text(h, x + 4, y + (headerH - th) / 2, { width: w[i] - 8, align: alignOf(i) });
+          const th = doc.heightOfString(h, { width: w[i] - cellPad * 2 });
+          doc.text(h, x + cellPad, y + (headerH - th) / 2, { width: w[i] - cellPad * 2, align: alignOf(i) });
           x += w[i];
         });
         y += headerH;
         doc.moveTo(MARGIN, y).lineTo(MARGIN + CONTENT_W, y).lineWidth(0.7).strokeColor(BORDER).stroke();
       };
 
-      ensure(headerH + 20);
+      ensure(groupH + headerH + 20);
       drawHeader();
       rows.forEach((row, ri) => {
-        doc.font(FONT).fontSize(8);
-        const cellH = Math.max(...row.map((c, i) => doc.heightOfString(c, { width: w[i] - 8 })));
+        doc.font(FONT).fontSize(bodySize);
+        const cellH = Math.max(...row.map((c, i) => doc.heightOfString(c, { width: w[i] - cellPad * 2 })));
         const rowH = cellH + 7;
         if (y + rowH > BOTTOM) {
           closeSegment();
@@ -260,8 +308,8 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
         let x = MARGIN;
         row.forEach((c, i) => {
           const color = opts.colColor?.(row, i);
-          doc.font(color ? FONT_BOLD : FONT).fontSize(8).fillColor(color ?? INK);
-          doc.text(c, x + 4, y + 3.5, { width: w[i] - 8, align: alignOf(i) });
+          doc.font(color ? FONT_BOLD : FONT).fontSize(bodySize).fillColor(color ?? INK);
+          doc.text(c, x + cellPad, y + 3.5, { width: w[i] - cellPad * 2, align: alignOf(i) });
           x += w[i];
         });
         y += rowH;
@@ -315,26 +363,34 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     y += 10;
 
     // ------------------------------------------------------------ item calibrado
+    const faixaDoInstrumento =
+      instrument.measurementRange ||
+      (instrument.rangeMax != null
+        ? `${num(instrument.rangeMin ?? 0, 6)} a ${num(instrument.rangeMax, 6)} ${instrument.unit ?? ""}`.trim()
+        : "-");
+    const resolucaoDoInstrumento =
+      instrument.resolution ||
+      (instrument.resolutionValue != null ? `${num(instrument.resolutionValue, 6)} ${instrument.unit ?? ""}`.trim() : "-");
     const left: [string, string][] = [
       ["Instrumento:", instrument.type],
       ["Identificação / TAG:", instrument.tag || "-"],
-      ["Faixa de medição:", instrument.measurementRange || "-"],
-      ["Resolução:", instrument.resolution || "-"],
+      ["Faixa de indicação:", faixaDoInstrumento],
+      ["Resolução:", resolucaoDoInstrumento],
       ["Local de instalação:", instrument.installationLocation || "-"],
     ];
     const right: [string, string][] = [
       ["Fabricante:", instrument.manufacturer || "-"],
       ["Modelo:", instrument.model || "-"],
       ["Nº de série:", instrument.serialNumber || "-"],
-      ["Unidade:", instrument.unit || "-"],
+      ["Unidade:", instrument.unit || singleUnit || "-"],
       [
         "Periodicidade:",
         instrument.calibrationFrequencyMonths ? `${instrument.calibrationFrequencyMonths} meses` : "Não aplicável",
       ],
     ];
-    if (instrument.accuracyClass) {
-      left.push(["Classe de exatidão:", instrument.accuracyClass]);
-      right.push(["", ""]);
+    if (instrument.accuracyClass || cal.receivedCondition) {
+      left.push(["Classe de exatidão:", instrument.accuracyClass || "Não consta"]);
+      right.push(cal.receivedCondition ? ["Condição de recebimento:", cal.receivedCondition] : ["", ""]);
     }
     const pad = 10;
     const colW = (CONTENT_W - pad * 3) / 2;
@@ -356,6 +412,7 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     const ambiente = [
       cal.ambientTemperature != null ? `Temperatura: ${num(cal.ambientTemperature, 1)} °C` : null,
       cal.ambientHumidity != null ? `Umidade relativa: ${num(cal.ambientHumidity, 1)} % UR` : null,
+      cal.ambientPressure != null ? `Pressão atmosférica: ${num(cal.ambientPressure, 1)} hPa` : null,
     ]
       .filter(Boolean)
       .join("  |  ");
@@ -372,16 +429,23 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     if (cal.standards.length > 0) {
       numbered(n++, "Padrões utilizados e rastreabilidade");
       table(
-        ["Padrão", "Fabricante / Modelo", "Nº de série", "Certificado", "Validade", "Laboratório"],
+        ["Código", "Descrição", "Calibração", "Certificado", "Validade", "Laboratório / Rastreabilidade"],
         cal.standards.map((s) => [
-          s.description,
-          [s.manufacturer, s.model].filter(Boolean).join(" / ") || "-",
-          s.serialNumber || "-",
+          s.code || "-",
+          [
+            s.description,
+            [[s.manufacturer, s.model].filter(Boolean).join(" "), s.serialNumber ? `nº de série ${s.serialNumber}` : ""]
+              .filter(Boolean)
+              .join(", "),
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          fmtDate(s.certificateCalibratedAt),
           s.certificateNumber || "-",
           fmtDate(s.certificateValidUntil),
           s.laboratory || "-",
         ]),
-        [22, 20, 14, 16, 12, 16],
+        [13, 32, 12, 17, 12, 18],
       );
     } else {
       numbered(
@@ -392,14 +456,26 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     }
 
     numbered(n++, "Notas");
+    const algumaCalculada = cal.points.some((p) => p.uncertaintyCalculated && p.coverageFactor != null);
     bullet(
-      `A incerteza expandida de medição declarada corresponde à incerteza padrão combinada multiplicada pelo fator ` +
-        `de abrangência k = ${num(cal.coverageFactorK ?? 2, 2)}, para um nível de confiança de aproximadamente 95%.`,
+      "VR = valor de referência, do padrão. VI = valor indicado pelo instrumento, média das leituras. Erro = VI - VR. " +
+        "U = incerteza expandida. k = fator de abrangência. Veff = graus de liberdade efetivos.",
     );
-    if (cal.points.some((p) => p.uncertaintyCalculated)) {
+    if (algumaCalculada) {
       bullet(
-        "A incerteza de cada ponto foi estimada conforme o GUM, combinando a incerteza do padrão (conforme seu " +
-          "certificado), a resolução do instrumento e a repetibilidade das leituras.",
+        "A incerteza expandida (U) é a incerteza padrão combinada multiplicada pelo fator k indicado em cada ponto que, " +
+          "para uma distribuição t com Veff graus de liberdade efetivos, corresponde a uma probabilidade de abrangência " +
+          "de aproximadamente 95%.",
+      );
+      bullet(
+        "A incerteza padrão foi estimada conforme o GUM e a publicação EA-4/02, combinando a incerteza do padrão (conforme " +
+          "seu certificado), a resolução do instrumento e a repetibilidade das leituras. Veff foi obtido pela fórmula de " +
+          "Welch-Satterthwaite.",
+      );
+    } else {
+      bullet(
+        `A incerteza expandida (U) é a incerteza padrão combinada multiplicada pelo fator de abrangência ` +
+          `k = ${num(cal.coverageFactorK ?? 2, 2)}, para uma probabilidade de abrangência de aproximadamente 95%.`,
       );
     }
     // Por extenso: o Roboto embutido nao tem o glifo "≤" (saia um quadrado no lugar).
@@ -408,22 +484,15 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
         ? "Critério de aprovação de cada ponto: |erro| + incerteza expandida menor ou igual à tolerância."
         : "Critério de aprovação de cada ponto: |erro| menor ou igual à tolerância; a incerteza expandida é declarada para cada ponto.",
     );
-    bullet("Os resultados referem-se exclusivamente ao item calibrado, nas condições indicadas neste certificado.");
-    // Media (valor indicado), erro e desvio vem das leituras de repetibilidade - documenta
-    // os valores individuais de cada ponto, pra rastreabilidade de como a media saiu.
-    const temPontosNomeados = cal.points.some((p) => p.label);
+    bullet(
+      "Os resultados referem-se exclusivamente ao item calibrado, nas condições indicadas, e não se estendem a outros " +
+        "itens ou lotes. Este certificado só pode ser reproduzido por inteiro.",
+    );
+    const temPontosNomeados = mixedUnits || cal.points.some((p) => p.label);
     const rotuloDoPonto = (p: (typeof cal.points)[number]) =>
-      [p.label, p.sensorTypeName ? `(${p.sensorTypeName})` : null].filter(Boolean).join(" ") || "-";
-    const pontosComLeituras = cal.points.filter((p) => p.readings.length > 0);
-    if (pontosComLeituras.length > 0) {
-      const leituras = pontosComLeituras
-        .map((p) => {
-          const ponto = p.label ? rotuloDoPonto(p) : num(p.standardValue);
-          return `${ponto}: ${p.readings.map((r) => num(r.value)).join("; ")} (n=${p.readings.length})`;
-        })
-        .join("  |  ");
-      bullet(`Valor indicado = média das leituras. Leituras individuais por ponto${unit}: ${leituras}.`);
-    }
+      [p.label, p.sensorTypeName ? `(${p.sensorTypeName})` : null, mixedUnits && unitOf(p) ? `[${unitOf(p)}]` : null]
+        .filter(Boolean)
+        .join(" ") || "-";
     // Pontos nao realizados sempre levam uma observacao (exigida no formulario) -
     // documentar o motivo no certificado, nao so' deixar "-" nas colunas.
     for (const p of cal.points.filter((pt) => pt.notes)) {
@@ -433,44 +502,142 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
 
     // ------------------------------------------------------------ resultados
     numbered(n++, "Resultados da calibração");
-    const RESULT_COL = temPontosNomeados ? 7 : 6;
+    const realizados = cal.points.filter((p) => p.performed !== false);
+    const referencias = realizados.map((p) => p.standardValue).filter((v): v is number => v != null);
+    const resumoDaFaixa = [
+      faixaDoInstrumento !== "-" ? `Faixa de indicação: ${faixaDoInstrumento}` : null,
+      referencias.length > 1 && !mixedUnits
+        ? `Faixa calibrada: ${num(Math.min(...referencias), 6)} a ${num(Math.max(...referencias), 6)} ${singleUnit}`.trim()
+        : null,
+      resolucaoDoInstrumento !== "-" ? `Resolução: ${resolucaoDoInstrumento}` : null,
+    ]
+      .filter(Boolean)
+      .join("   |   ");
+    if (resumoDaFaixa) {
+      ensure(80);
+      doc.font(FONT).fontSize(8).fillColor(INK).text(resumoDaFaixa, MARGIN, y, { width: CONTENT_W });
+      y += doc.heightOfString(resumoDaFaixa, { width: CONTENT_W }) + 6;
+    }
+
+    // U sai com dois algarismos significativos e a linha inteira com as mesmas casas.
+    const casas = (p: (typeof cal.points)[number]) =>
+      p.uncertaintyCalculated ? resultDecimals(p.uncertainty) : p.uncertainty != null ? decimalsOf(p.uncertainty) : 3;
+    const referencia = (p: (typeof cal.points)[number]) => fixed(p.standardValue, casas(p), 6);
+
+    // Leituras individuais: de onde sai a media (VI) e o desvio.
+    const comLeituras = realizados.filter((p) => p.readings.length > 0);
+    const ciclos = cal.readingCycles ?? 0;
+    const nLeituras = Math.max(0, ...comLeituras.map((p) => p.readings.length));
+    if (nLeituras > 0) {
+      const colunas = Array.from({ length: nLeituras }, (_, i) =>
+        ciclos ? (i % 2 === 0 ? "Crescente" : "Decrescente") : `${i + 1}ª`,
+      );
+      const fixas = temPontosNomeados ? 2 : 1;
+      table(
+        [...(temPontosNomeados ? ["Ponto"] : []), `VR${unit}`, ...colunas, `Média (VI)${unit}`, "Desvio padrão"],
+        comLeituras.map((p) => [
+          ...(temPontosNomeados ? [rotuloDoPonto(p)] : []),
+          referencia(p),
+          // Todas com as casas da leitura mais detalhada do ponto (50 e 50,1 -> 50,0 e 50,1).
+          ...Array.from({ length: nLeituras }, (_, i) =>
+            p.readings[i] ? fixed(p.readings[i].value, Math.max(...p.readings.map((r) => decimalsOf(r.value)))) : "-",
+          ),
+          fixed(p.indicatedValue, casas(p)),
+          fixed(p.deviation, casas(p) + 1),
+        ]),
+        [...(temPontosNomeados ? [nLeituras > 6 ? 18 : 24] : []), 10, ...Array(nLeituras).fill(ciclos ? 11 : 9), 11, 10],
+        {
+          align: [...(temPontosNomeados ? ["left" as const] : []), ...Array(nLeituras + 3).fill("center")],
+          dense: nLeituras > 4,
+          groups: ciclos
+            ? [
+                { label: "", span: fixas },
+                ...Array.from({ length: ciclos }, (_, c) => ({ label: `${c + 1}º ciclo${unit}`, span: 2 })),
+                { label: "", span: 2 },
+              ]
+            : [
+                { label: "", span: fixas },
+                { label: `Leituras do instrumento${unit}`, span: nLeituras },
+                { label: "", span: 2 },
+              ],
+        },
+      );
+    }
+
+    const RESULT_COL = temPontosNomeados ? 8 : 7;
     table(
       [
         ...(temPontosNomeados ? ["Ponto"] : []),
-        `Valor padrão${unit}`,
-        `Valor indicado${unit}`,
+        `VR${unit}`,
+        `VI${unit}`,
         `Erro${unit}`,
-        `Desvio${unit}`,
+        `Incerteza (U)${unit}`,
+        "k",
+        "Veff",
         `Tolerância${unit}`,
-        `Incerteza${unit}`,
         "Resultado",
       ],
       cal.points.map((p) =>
         p.performed === false
-          ? [...(temPontosNomeados ? [rotuloDoPonto(p)] : []), "-", "-", "-", "-", "-", "-", "Não realizado"]
+          ? [...(temPontosNomeados ? [rotuloDoPonto(p)] : []), "-", "-", "-", "-", "-", "-", "-", "Não realizado"]
           : [
               ...(temPontosNomeados ? [rotuloDoPonto(p)] : []),
-              num(p.standardValue),
-              num(p.indicatedValue),
-              num(p.error),
-              num(p.deviation),
-              `± ${num(p.tolerance)}`,
-              `± ${num(p.uncertainty)}`,
-              p.result === "PASS" ? "Aprovado" : "Reprovado",
+              referencia(p),
+              fixed(p.indicatedValue, casas(p)),
+              fixed(p.error, casas(p)),
+              fixed(p.uncertainty, casas(p)),
+              fixed(p.coverageFactor ?? cal.coverageFactorK ?? 2, 2),
+              // Sem coverageFactor: certificado anterior ao calculo de Veff.
+              p.uncertaintyCalculated && p.coverageFactor != null ? (p.effectiveDof ?? "Infinito").toString() : "-",
+              `± ${num(p.tolerance, 4)}`,
+              p.result === "PASS" ? "Aprovado" : p.result === "FAIL" ? "Reprovado" : "-",
             ],
       ),
-      temPontosNomeados ? [22, 11, 12, 9, 9, 11, 11, 13] : [15, 15, 13, 12, 15, 15, 15],
+      temPontosNomeados ? [23, 10, 10, 10, 11, 7, 10, 11, 13] : [13, 13, 12, 13, 9, 12, 13, 15],
       {
-        align: temPontosNomeados ? ["left", ...Array(7).fill("center")] : Array(7).fill("center"),
+        align: temPontosNomeados ? ["left", ...Array(8).fill("center")] : Array(8).fill("center"),
         colColor: (row, col) =>
           col !== RESULT_COL ? undefined : row[col] === "Aprovado" ? GREEN : row[col] === "Reprovado" ? RED : GRAPHITE,
       },
     );
 
+    // Histerese e erro fiducial sao % da faixa do instrumento: nao valem para uma maquina com
+    // varios sensores, cada um com a sua faixa.
+    if (!cal.points.some((p) => p.instrumentCalibrationPointId)) {
+      const { hysteresis, fiducialError } = rangeIndicators(
+        realizados.map((p) => ({ readings: p.readings.map((r) => r.value), error: p.error })),
+        instrument,
+        cal.readingCycles,
+      );
+      const quadros = [
+        hysteresis != null ? ["Histerese", hysteresis] : null,
+        fiducialError != null ? ["Erro fiducial", fiducialError] : null,
+      ].filter((q): q is [string, number] => q != null);
+      if (quadros.length > 0) {
+        ensure(38);
+        quadros.forEach(([titulo, valor], i) => {
+          const x = MARGIN + i * 112;
+          doc.roundedRect(x, y, 100, 28, 5).lineWidth(0.7).strokeColor(BORDER).stroke();
+          doc.font(FONT_BOLD).fontSize(7).fillColor(NAVY).text(titulo, x, y + 5, { width: 100, align: "center" });
+          doc.font(FONT).fontSize(8.5).fillColor(INK).text(`${fixed(valor, 2)} %`, x, y + 15, { width: 100, align: "center" });
+        });
+        doc.font(FONT).fontSize(7).fillColor(GRAPHITE).text(
+          "Em % da amplitude da faixa." +
+            (hysteresis != null ? " Histerese: maior diferença entre crescente e decrescente no mesmo ciclo." : "") +
+            " Erro fiducial: maior erro, em módulo.",
+          MARGIN + quadros.length * 112,
+          y + 6,
+          { width: CONTENT_W - quadros.length * 112 },
+        );
+        y += 38;
+      }
+    }
+
     // ------------------------------------------------------------- conclusao
     doc.font(FONT).fontSize(8.5);
     const conclusao = `${resultLabel}. ${cal.technicalConclusion}`;
     const conclH = doc.heightOfString(conclusao, { width: CONTENT_W - 14 }) + 14;
+    ensure(conclH + 20);
     numbered(n++, "Conclusão técnica");
     ensure(conclH);
     doc.roundedRect(MARGIN, y, CONTENT_W, conclH, 5).fillColor("#f9fafb").fill();
@@ -531,7 +698,10 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     const emW = 300;
     doc.font(FONT).fontSize(7.5);
     const emLines = [`CNPJ ${company.cnpj}`, company.address, `${company.phone}  |  ${company.email}`];
-    const emH = 22 + emLines.reduce((acc, l) => acc + doc.heightOfString(l, { width: emW - 20 }) + 1, 0) + 8;
+    doc.font(FONT_BOLD).fontSize(8.5);
+    const nomeH = doc.heightOfString(company.fullName, { width: emW - 20 });
+    doc.font(FONT).fontSize(7.5);
+    const emH = nomeH + 11 + emLines.reduce((acc, l) => acc + doc.heightOfString(l, { width: emW - 20 }) + 1, 0) + 8;
     doc.roundedRect(MARGIN, y, emW, emH, 6).lineWidth(0.9).strokeColor(BORDER).stroke();
     doc.font(FONT_BOLD).fontSize(8.5).fillColor(NAVY).text(company.fullName, MARGIN + 10, y + 8, { width: emW - 20 });
     let ey = y + 8 + doc.heightOfString(company.fullName, { width: emW - 20 }) + 3;

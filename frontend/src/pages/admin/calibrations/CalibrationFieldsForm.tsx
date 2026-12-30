@@ -59,11 +59,13 @@ const pointSchema = z
   });
 
 const standardSchema = z.object({
+  code: z.string().optional(),
   description: z.string().min(1, "Descreva o padrao."),
   manufacturer: z.string().optional(),
   model: z.string().optional(),
   serialNumber: z.string().optional(),
   certificateNumber: z.string().optional(),
+  certificateCalibratedAt: z.string().optional(),
   certificateValidUntil: z.string().optional(),
   laboratory: z.string().optional(),
   // Incerteza declarada no certificado do padrao - a parcela principal da incerteza
@@ -88,11 +90,15 @@ const schema = z.object({
   calibrationDate: z.string().min(1, "Informe a data."),
   location: z.string().min(1, "Informe o local."),
   procedure: z.string().optional(),
-  coverageFactorK: z.coerce.number().optional(),
   decisionRule: z.enum(["SIMPLE", "GUARD_BAND"]),
-  ambientTemperature: z.coerce.number().optional(),
-  ambientHumidity: z.coerce.number().optional(),
+  // Texto, como os pontos: em branco nao pode virar 0 °C no certificado.
+  ambientTemperature: z.string().optional(),
+  ambientHumidity: z.string().optional(),
+  ambientPressure: z.string().optional(),
   environmentalNotes: z.string().optional(),
+  receivedCondition: z.string().optional(),
+  // Ciclos crescente/decrescente; null = leituras repetidas.
+  readingCycles: z.number().nullable(),
   result: z.enum(["APPROVED", "APPROVED_WITH_RESTRICTION", "REJECTED"]),
   technicalConclusion: z.string().min(1, "Informe a conclusao tecnica."),
   observations: z.string().optional(),
@@ -103,11 +109,13 @@ const schema = z.object({
 export type FormValues = z.infer<typeof schema>;
 
 const EMPTY_STANDARD = {
+  code: "",
   description: "",
   manufacturer: "",
   model: "",
   serialNumber: "",
   certificateNumber: "",
+  certificateCalibratedAt: "",
   certificateValidUntil: "",
   laboratory: "",
   expandedUncertainty: "",
@@ -120,6 +128,9 @@ const EMPTY_STANDARD = {
 function toPayload(values: FormValues) {
   return {
     ...values,
+    ambientTemperature: parseDecimal(values.ambientTemperature),
+    ambientHumidity: parseDecimal(values.ambientHumidity),
+    ambientPressure: parseDecimal(values.ambientPressure),
     points: values.points.map((p) => ({
       ...p,
       standardValue: parseDecimal(p.standardValue),
@@ -143,11 +154,13 @@ function toFormValues(calibration: Calibration): FormValues {
     calibrationDate: calibration.calibrationDate.slice(0, 10),
     location: calibration.location,
     procedure: calibration.procedure ?? "",
-    coverageFactorK: calibration.coverageFactorK ?? 2,
     decisionRule: calibration.decisionRule ?? "SIMPLE",
-    ambientTemperature: calibration.ambientTemperature ?? undefined,
-    ambientHumidity: calibration.ambientHumidity ?? undefined,
+    ambientTemperature: paraTexto(calibration.ambientTemperature),
+    ambientHumidity: paraTexto(calibration.ambientHumidity),
+    ambientPressure: paraTexto(calibration.ambientPressure),
     environmentalNotes: calibration.environmentalNotes ?? "",
+    receivedCondition: calibration.receivedCondition ?? "",
+    readingCycles: calibration.readingCycles ?? null,
     result: calibration.result,
     technicalConclusion: calibration.technicalConclusion,
     observations: calibration.observations ?? "",
@@ -169,11 +182,13 @@ function toFormValues(calibration: Calibration): FormValues {
       : [{ ...EMPTY_POINT }],
     standards: calibration.standards.length
       ? calibration.standards.map((s) => ({
+          code: s.code ?? "",
           description: s.description,
           manufacturer: s.manufacturer ?? "",
           model: s.model ?? "",
           serialNumber: s.serialNumber ?? "",
           certificateNumber: s.certificateNumber ?? "",
+          certificateCalibratedAt: s.certificateCalibratedAt?.slice(0, 10) ?? "",
           certificateValidUntil: s.certificateValidUntil?.slice(0, 10) ?? "",
           laboratory: s.laboratory ?? "",
           expandedUncertainty: paraTexto(s.expandedUncertainty),
@@ -212,8 +227,8 @@ export function CalibrationFieldsForm({ calibration, initialClientId, initialIns
           clientId: initialClientId ?? "",
           instrumentId: initialInstrumentId ?? "",
           result: "APPROVED",
-          coverageFactorK: 2,
           decisionRule: "SIMPLE",
+          readingCycles: null,
           points: [{ ...EMPTY_POINT }],
           standards: [{ ...EMPTY_STANDARD }],
         },
@@ -362,19 +377,24 @@ export function CalibrationFieldsForm({ calibration, initialClientId, initialIns
                   error={errors.standards?.[index]?.description?.message}
                   {...register(`standards.${index}.description`)}
                 />
+                <TextInput label="Código" placeholder="Ex.: OP-TE-01" {...register(`standards.${index}.code`)} />
                 <TextInput label="Fabricante" {...register(`standards.${index}.manufacturer`)} />
                 <TextInput label="Modelo" {...register(`standards.${index}.model`)} />
                 <TextInput label="No de serie" {...register(`standards.${index}.serialNumber`)} />
                 <TextInput label="No do certificado" {...register(`standards.${index}.certificateNumber`)} />
+                <TextInput
+                  label="Data da calibração do padrão"
+                  type="date"
+                  {...register(`standards.${index}.certificateCalibratedAt`)}
+                />
                 <TextInput
                   label="Validade do certificado"
                   type="date"
                   {...register(`standards.${index}.certificateValidUntil`)}
                 />
                 <TextInput
-                  label="Laboratorio emissor"
-                  className="sm:col-span-2"
-                  placeholder="Ex.: RBC / Rede Brasileira de Calibracao"
+                  label="Laboratório / rastreabilidade"
+                  placeholder="Ex.: Laboratório X, CAL 0000"
                   {...register(`standards.${index}.laboratory`)}
                 />
               </div>
@@ -397,13 +417,7 @@ export function CalibrationFieldsForm({ calibration, initialClientId, initialIns
             placeholder="Ex.: IT-CAL-001 / comparacao direta"
             {...register("procedure")}
           />
-          <TextInput
-            label="Fator de abrangencia (k)"
-            type="number"
-            step="0.01"
-            hint="Padrao k=2, equivalente a ~95% de confianca."
-            {...register("coverageFactorK")}
-          />
+          <TextInput label="Condição de recebimento" placeholder="Ex.: Boa" {...register("receivedCondition")} />
         </div>
         <SelectInput
           label="Regra de aprovação de cada ponto"
@@ -414,9 +428,10 @@ export function CalibrationFieldsForm({ calibration, initialClientId, initialIns
           hint="A mais usada fora da RBC é a primeira. Sai descrita no certificado."
           {...register("decisionRule")}
         />
-        <div className="grid gap-4 sm:grid-cols-3">
-          <TextInput label="Temperatura ambiente (°C)" type="number" step="0.1" {...register("ambientTemperature")} />
-          <TextInput label="Umidade relativa (%)" type="number" step="0.1" {...register("ambientHumidity")} />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <TextInput label="Temperatura ambiente (°C)" inputMode="decimal" {...register("ambientTemperature")} />
+          <TextInput label="Umidade relativa (%)" inputMode="decimal" {...register("ambientHumidity")} />
+          <TextInput label="Pressão atmosférica (hPa)" inputMode="decimal" placeholder="Opcional" {...register("ambientPressure")} />
           <TextInput label="Observacoes ambientais" {...register("environmentalNotes")} />
         </div>
       </div>
@@ -484,12 +499,14 @@ function ReferenceStandardFillSelect({ index, setValue }: { index: number; setVa
     const full = await getReferenceStandard(id);
     const latest = full.certificates?.[0];
     setValue(`standards.${index}.referenceStandardId`, full.id);
+    setValue(`standards.${index}.code`, full.code ?? "");
     setValue(`standards.${index}.description`, full.description);
     setValue(`standards.${index}.manufacturer`, full.manufacturer ?? "");
     setValue(`standards.${index}.model`, full.model ?? "");
     setValue(`standards.${index}.serialNumber`, full.serialNumber ?? "");
     if (latest) {
       setValue(`standards.${index}.certificateNumber`, latest.certificateNumber ?? "");
+      setValue(`standards.${index}.certificateCalibratedAt`, latest.calibrationDate.slice(0, 10));
       setValue(`standards.${index}.certificateValidUntil`, latest.validUntil.slice(0, 10));
       setValue(`standards.${index}.laboratory`, latest.laboratory ?? "");
       // A incerteza do certificado vigente do padrao e' o que alimenta o calculo dos pontos.

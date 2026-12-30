@@ -30,6 +30,10 @@ export interface UncertaintyBudget {
   uResolution: number;
   uRepeatability: number;
   uCombined: number;
+  /** Graus de liberdade efetivos (Veff), ja truncados; null = infinito. */
+  effectiveDof: number | null;
+  /** Fator de abrangencia do ponto, da t de Student com Veff graus (95,45%). */
+  k: number;
   expanded: number;
 }
 
@@ -87,12 +91,70 @@ function standardPartial(s: StandardUncertainty, standardValue: number | null | 
   return Math.abs(s.expandedUncertainty) / k;
 }
 
+/** Probabilidade de abrangencia: 95,45%, a que da' k = 2,00 com infinitos graus. */
+const COVERAGE_PROBABILITY = 0.9544997;
+/** A partir daqui k arredonda para 2,00: na pratica, e no certificado, "infinito". */
+const INFINITE_DOF = 1000;
+
+/** Probabilidade de |T| <= t para a t de Student com graus inteiros (forma fechada). */
+function studentTwoSided(t: number, dof: number): number {
+  const theta = Math.atan(t / Math.sqrt(dof));
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  if (dof === 1) return (2 * theta) / Math.PI;
+  const odd = dof % 2 === 1;
+  let term = odd ? cos : 1;
+  let sum = term;
+  for (let i = odd ? 3 : 2; i <= dof - 2; i += 2) {
+    term *= (cos * cos * (i - 1)) / i;
+    sum += term;
+  }
+  return odd ? (2 / Math.PI) * (theta + sin * sum) : sin * sum;
+}
+
+const factorByDof = new Map<number, number>();
+
+/** Fator de abrangencia k para 95,45% com esses graus de liberdade (null = infinito). Sai
+ * com duas casas, como e' declarado, para U = k x uc fechar com o que esta impresso. */
+export function coverageFactor(dof: number | null): number {
+  if (dof == null || dof >= INFINITE_DOF) return 2;
+  const n = Math.max(1, Math.floor(dof));
+  const known = factorByDof.get(n);
+  if (known != null) return known;
+  let low = 1;
+  let high = 20;
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (studentTwoSided(mid, n) < COVERAGE_PROBABILITY) low = mid;
+    else high = mid;
+  }
+  const k = round((low + high) / 2, 2);
+  factorByDof.set(n, k);
+  return k;
+}
+
+/** Graus de liberdade por tras do k declarado no certificado de um padrao: k = 2 quer dizer
+ * infinitos; k maior (ex.: 2,18), os graus que levam a ele. */
+function dofFromCoverageFactor(k: number): number {
+  if (k <= 2) return Infinity;
+  let low = 1;
+  let high = INFINITE_DOF;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (coverageFactor(mid) <= k) high = mid;
+    else low = mid + 1;
+  }
+  return low >= INFINITE_DOF ? Infinity : low;
+}
+
 /**
- * Orcamento de incerteza simplificado (GUM), com as tres parcelas usuais de bancada:
+ * Orcamento de incerteza (GUM / EA-4/02), com as tres parcelas usuais de bancada:
  * - padrao: incerteza do certificado do(s) padrao(es), combinada em raiz da soma dos quadrados;
  * - resolucao do instrumento: distribuicao retangular, res / (2*raiz(3));
- * - repetibilidade: desvio padrao das leituras / raiz(n).
- * Sem incerteza de nenhum padrao nao ha base para calcular: devolve null.
+ * - repetibilidade: desvio padrao das leituras / raiz(n), com n-1 graus de liberdade.
+ *
+ * Veff sai da formula de Welch-Satterthwaite, uc^4 / soma(ui^4 / vi); k sai da t de Student
+ * com Veff graus; U = k x uc. Sem incerteza de nenhum padrao nao ha base: devolve null.
  */
 export function uncertaintyBudget(input: {
   standards: StandardUncertainty[];
@@ -100,19 +162,66 @@ export function uncertaintyBudget(input: {
   resolution?: number | null;
   deviation: number | null;
   n: number;
-  k?: number | null;
 }): UncertaintyBudget | null {
   const partials = input.standards
-    .map((s) => standardPartial(s, input.standardValue))
-    .filter((u): u is number => u != null);
+    .map((s) => ({
+      u: standardPartial(s, input.standardValue),
+      dof: dofFromCoverageFactor(s.uncertaintyK && s.uncertaintyK > 0 ? s.uncertaintyK : 2),
+    }))
+    .filter((p): p is { u: number; dof: number } => p.u != null);
   if (partials.length === 0) return null;
 
-  const uStandard = Math.sqrt(partials.reduce((acc, u) => acc + u ** 2, 0));
+  const uStandard = Math.sqrt(partials.reduce((acc, p) => acc + p.u ** 2, 0));
   const uResolution = input.resolution && input.resolution > 0 ? input.resolution / (2 * Math.sqrt(3)) : 0;
   const uRepeatability = input.deviation != null && input.n > 1 ? input.deviation / Math.sqrt(input.n) : 0;
   const uCombined = Math.sqrt(uStandard ** 2 + uResolution ** 2 + uRepeatability ** 2);
-  const k = input.k && input.k > 0 ? input.k : 2;
-  return { uStandard, uResolution, uRepeatability, uCombined, expanded: k * uCombined };
+
+  // Parcela com infinitos graus (resolucao, padrao com k = 2) nao entra na soma.
+  const sum =
+    partials.reduce((acc, p) => acc + p.u ** 4 / p.dof, 0) +
+    (uRepeatability > 0 ? uRepeatability ** 4 / (input.n - 1) : 0);
+  const dof = sum > 0 ? uCombined ** 4 / sum : Infinity;
+  // Trunca, nunca arredonda para cima: menos graus dao um k maior, a favor da seguranca. O
+  // 1e-9 e' so para 2,9999999 (ruido de conta) nao virar 2.
+  const effectiveDof = dof >= INFINITE_DOF ? null : Math.max(1, Math.floor(dof + 1e-9));
+  const k = coverageFactor(effectiveDof);
+  return { uStandard, uResolution, uRepeatability, uCombined, effectiveDof, k, expanded: k * uCombined };
+}
+
+/** Casas decimais para declarar um resultado: U com dois algarismos significativos, e o
+ * resto da linha com as mesmas casas de U. */
+export function resultDecimals(expandedUncertainty: number | null | undefined): number {
+  if (!expandedUncertainty || !Number.isFinite(expandedUncertainty)) return 3;
+  const u = Math.abs(expandedUncertainty);
+  const casas = 1 - Math.floor(Math.log10(u));
+  // 0,0996 com dois algarismos vira 0,10: uma casa a menos que a conta direta.
+  const arredondado = Number(u.toPrecision(2));
+  return Math.min(6, Math.max(0, Math.min(casas, 1 - Math.floor(Math.log10(arredondado) + 1e-12))));
+}
+
+/**
+ * Histerese e erro fiducial, em % da amplitude da faixa.
+ * - histerese: maior diferenca, no mesmo ponto e no mesmo ciclo, entre subir e descer
+ *   (leituras na ordem crescente, decrescente, crescente, decrescente...);
+ * - erro fiducial: maior |erro| entre os pontos.
+ */
+export function rangeIndicators(
+  points: { readings: number[]; error: number | null | undefined }[],
+  range: { rangeMin?: number | null; rangeMax?: number | null },
+  cycles: number | null | undefined,
+): { hysteresis: number | null; fiducialError: number | null } {
+  const span = range.rangeMax == null ? 0 : Math.abs(range.rangeMax - (range.rangeMin ?? 0));
+  if (span === 0 || points.length === 0) return { hysteresis: null, fiducialError: null };
+  const errors = points.map((p) => p.error).filter((e): e is number => e != null);
+  const gaps = cycles
+    ? points.flatMap((p) =>
+        Array.from({ length: cycles }, (_, c) => Math.abs(p.readings[2 * c] - p.readings[2 * c + 1])).filter(Number.isFinite),
+      )
+    : [];
+  return {
+    hysteresis: gaps.length ? (Math.max(...gaps) / span) * 100 : null,
+    fiducialError: errors.length ? (Math.max(...errors.map(Math.abs)) / span) * 100 : null,
+  };
 }
 
 /** Aprovado/reprovado pela regra de decisao da calibracao. */

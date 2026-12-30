@@ -251,6 +251,9 @@ export interface CalibrationPoint {
   uResolution?: number | null;
   uRepeatability?: number | null;
   uCombined?: number | null;
+  /** k e Veff do ponto. Calculado e com effectiveDof vazio = infinito. */
+  coverageFactor?: number | null;
+  effectiveDof?: number | null;
   uncertaintyCalculated?: boolean;
   toleranceCalculated?: boolean;
   result?: PointResult | null;
@@ -266,11 +269,13 @@ export interface CalibrationReading {
 
 export interface CalibrationStandard {
   id?: string;
+  code?: string | null;
   description: string;
   manufacturer?: string | null;
   model?: string | null;
   serialNumber?: string | null;
   certificateNumber?: string | null;
+  certificateCalibratedAt?: string | null;
   certificateValidUntil?: string | null;
   laboratory?: string | null;
   expandedUncertainty?: number | null;
@@ -322,7 +327,12 @@ export interface Calibration {
   decisionRule?: DecisionRule;
   ambientTemperature: number | null;
   ambientHumidity: number | null;
+  /** Pressao atmosferica, em hPa. */
+  ambientPressure?: number | null;
   environmentalNotes: string | null;
+  receivedCondition?: string | null;
+  /** Ciclos crescente/decrescente; vazio = repeticoes simples. */
+  readingCycles?: number | null;
   result: CalibrationResult;
   technicalConclusion: string;
   observations: string | null;

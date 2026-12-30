@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { dataOpcional, numeroOpcional, uuidOpcional } from "../../utils/zod";
 import { CalibrationResult, PointResult, DocumentStatus, AttachmentCategory, DecisionRule, UncertaintyMode } from "@prisma/client";
-import type { Instrument } from "@prisma/client";
+import type { Instrument, Prisma } from "@prisma/client";
 import { pointResult, pointTolerance, readingStats, round, uncertaintyBudget, type StandardUncertainty } from "../../lib/metrology";
 import { prisma } from "../../lib/prisma";
 import { asyncHandler } from "../../utils/asyncHandler";
@@ -209,7 +209,10 @@ interface ContextoDoCalculo {
   /** % de tolerancia de cada ponto pre-cadastrado no ativo, por id. */
   toleranciaDoPontoCadastrado: Map<string, number | null>;
   standards: StandardUncertainty[];
+  /** So' vale para a incerteza digitada a mao; na calculada, k sai de Veff. */
   k: number;
+  /** Ciclos crescente/decrescente; vazio = repeticoes simples. */
+  cycles: number | null;
   decisionRule: DecisionRule;
 }
 
@@ -218,6 +221,7 @@ async function montarContexto(
   points: PontoEntrada[],
   standards: StandardUncertainty[],
   k: number | null | undefined,
+  cycles: number | null | undefined,
   decisionRule: DecisionRule | null | undefined,
 ): Promise<ContextoDoCalculo> {
   const instrument = await prisma.instrument.findFirst({ where: { id: instrumentId, deletedAt: null } });
@@ -231,6 +235,7 @@ async function montarContexto(
     toleranciaDoPontoCadastrado: new Map(cadastrados.map((c) => [c.id, c.tolerancePercent])),
     standards,
     k: k && k > 0 ? k : 2,
+    cycles: cycles ?? null,
     decisionRule: decisionRule ?? "SIMPLE",
   };
 }
@@ -238,7 +243,8 @@ async function montarContexto(
 /**
  * Grava o ponto com tudo o que e' derivado calculado aqui, nunca confiando no que veio da
  * tela: media/erro/desvio das leituras, tolerancia pelo criterio do ativo, incerteza
- * expandida pelo GUM (com a memoria de calculo) e o resultado pela regra de decisao.
+ * expandida pelo GUM (U, k e Veff, com a memoria de calculo) e o resultado pela regra de
+ * decisao.
  * Tolerancia e incerteza so' sao aceitas digitadas quando faltar cadastro para calcular.
  */
 function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo) {
@@ -254,10 +260,16 @@ function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo
       ...base,
       indicatedValue: null, error: null, deviation: null, tolerance: null, uncertainty: null,
       uStandard: null, uResolution: null, uRepeatability: null, uCombined: null,
+      coverageFactor: null, effectiveDof: null,
       uncertaintyCalculated: false, toleranceCalculated: false, result: null,
     };
   }
 
+  if (ctx.cycles && readings?.length !== ctx.cycles * 2) {
+    throw new ValidationError(
+      `Ponto ${nome}: em ${ctx.cycles} ciclos sao ${ctx.cycles * 2} leituras (crescente e decrescente de cada ciclo).`,
+    );
+  }
   const stats = readingStats(readings ?? [], p.standardValue);
   const toleranciaCalculada = pointTolerance(
     ctx.instrument,
@@ -277,7 +289,6 @@ function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo
     resolution: ctx.instrument.resolutionValue,
     deviation: stats.deviation,
     n: stats.n,
-    k: ctx.k,
   });
   const uncertainty = budget?.expanded ?? incertezaDigitada ?? null;
   if (uncertainty == null) {
@@ -297,18 +308,66 @@ function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo
     uResolution: budget ? round(budget.uResolution) : null,
     uRepeatability: budget ? round(budget.uRepeatability) : null,
     uCombined: budget ? round(budget.uCombined) : null,
+    coverageFactor: budget ? budget.k : ctx.k,
+    effectiveDof: budget?.effectiveDof ?? null,
     uncertaintyCalculated: budget != null,
     toleranceCalculated: toleranciaCalculada != null,
     result: pointResult(stats.error, tolerance, uncertainty, ctx.decisionRule) as PointResult | null,
   };
 }
 
+/**
+ * Rascunho (ou revisao) com incerteza calculada antes de existir k e Veff por ponto: refaz a
+ * conta na emissao, para o certificado novo sair completo. Certificado ja' emitido nao passa
+ * por aqui - os numeros dele nao mudam.
+ */
+async function completarFatorDosPontos(
+  calibration: Prisma.CalibrationGetPayload<{ include: { points: { include: { readings: true } }; standards: true } }>,
+) {
+  const pendentes = calibration.points.filter((p) => p.uncertaintyCalculated && p.coverageFactor == null);
+  if (pendentes.length === 0) return;
+  const entradas = pendentes.map((p) => ({ ...p, readings: p.readings.map((r) => r.value) }) as PontoEntrada);
+  const ctx = await montarContexto(
+    calibration.instrumentId,
+    entradas,
+    calibration.standards,
+    calibration.coverageFactorK,
+    calibration.readingCycles,
+    calibration.decisionRule,
+  );
+  const novos = entradas.map((p, i) => pontoComCalculos(p, i, ctx));
+  if (novos.some((n, i) => n.result !== pendentes[i].result)) {
+    throw new ValidationError(
+      "O calculo da incerteza foi atualizado e mudou o resultado de um ponto. Abra a calibracao, confira os pontos e salve antes de emitir.",
+    );
+  }
+  await prisma.$transaction(
+    novos.map((n, i) =>
+      prisma.calibrationPoint.update({
+        where: { id: pendentes[i].id },
+        data: {
+          uncertainty: n.uncertainty,
+          uStandard: n.uStandard,
+          uResolution: n.uResolution,
+          uRepeatability: n.uRepeatability,
+          uCombined: n.uCombined,
+          coverageFactor: n.coverageFactor,
+          effectiveDof: n.effectiveDof,
+          uncertaintyCalculated: n.uncertaintyCalculated,
+        },
+      }),
+    ),
+  );
+}
+
 const standardSchema = z.object({
+  code: z.string().nullish(),
   description: z.string().min(1, "Descreva o padrao utilizado."),
   manufacturer: z.string().nullish(),
   model: z.string().nullish(),
   serialNumber: z.string().nullish(),
   certificateNumber: z.string().nullish(),
+  certificateCalibratedAt: dataOpcional,
   certificateValidUntil: dataOpcional,
   laboratory: z.string().nullish(),
   expandedUncertainty: numeroOpcional.optional(),
@@ -334,7 +393,11 @@ const calibrationSchema = z.object({
   decisionRule: z.nativeEnum(DecisionRule).optional(),
   ambientTemperature: z.coerce.number().nullish(),
   ambientHumidity: z.coerce.number().nullish(),
+  ambientPressure: z.coerce.number().nullish(),
   environmentalNotes: z.string().nullish(),
+  receivedCondition: z.string().nullish(),
+  // 1 ciclo daria so' 2 leituras, abaixo do minimo de repetibilidade.
+  readingCycles: z.number().int().min(2).max(5).nullish(),
   result: z.nativeEnum(CalibrationResult),
   technicalConclusion: z.string().min(1),
   observations: z.string().nullish(),
@@ -399,7 +462,7 @@ async function copiarCertificadosDePadroesUsados(
 export const createCalibration = asyncHandler(async (req: Request, res: Response) => {
   const data = calibrationSchema.parse(req.body);
 
-  const ctx = await montarContexto(data.instrumentId, data.points, data.standards ?? [], data.coverageFactorK, data.decisionRule);
+  const ctx = await montarContexto(data.instrumentId, data.points, data.standards ?? [], data.coverageFactorK, data.readingCycles, data.decisionRule);
   const points = data.points.map((p, index) => pontoComCalculos(p, index, ctx));
 
   const certificateNumber = await nextDocumentNumber("calibration", data.calibrationDate);
@@ -420,7 +483,10 @@ export const createCalibration = asyncHandler(async (req: Request, res: Response
       decisionRule: ctx.decisionRule,
       ambientTemperature: data.ambientTemperature ?? null,
       ambientHumidity: data.ambientHumidity ?? null,
+      ambientPressure: data.ambientPressure ?? null,
       environmentalNotes: data.environmentalNotes,
+      receivedCondition: data.receivedCondition || null,
+      readingCycles: data.readingCycles ?? null,
       result: data.result,
       technicalConclusion: data.technicalConclusion,
       observations: data.observations,
@@ -467,6 +533,7 @@ export const updateCalibration = asyncHandler(async (req: Request, res: Response
       points,
       padroes,
       data.coverageFactorK ?? existing.coverageFactorK,
+      data.readingCycles === undefined ? existing.readingCycles : data.readingCycles,
       data.decisionRule ?? existing.decisionRule,
     );
     pontosCalculados = points.map((p, index) => pontoComCalculos(p, index, ctx));
@@ -524,6 +591,8 @@ export const issueCalibration = asyncHandler(async (req: Request, res: Response)
   if (existing.points.length === 0) {
     throw new ValidationError("Inclua ao menos um ponto calibrado antes de emitir o certificado.");
   }
+
+  await completarFatorDosPontos(existing);
 
   const issuedAt = new Date();
   const pdfAttachment = await generateAndStoreCertificate(existing.id, issuedAt, req.user?.sub);
@@ -625,7 +694,11 @@ async function generateAndStoreCertificate(calibrationId: string, issuedAt: Date
       technician: { select: { id: true, name: true } },
       points: {
         orderBy: { sortOrder: "asc" },
-        include: { readings: { orderBy: { sortOrder: "asc" } } },
+        include: {
+          readings: { orderBy: { sortOrder: "asc" } },
+          // Cada ponto cadastrado no ativo pode ter a sua unidade (°C, kg...).
+          instrumentCalibrationPoint: { select: { unit: true } },
+        },
       },
       standards: { orderBy: { sortOrder: "asc" } },
     },
@@ -715,6 +788,9 @@ export const reviseCalibration = asyncHandler(async (req: Request, res: Response
       decisionRule: original.decisionRule,
       ambientTemperature: original.ambientTemperature,
       ambientHumidity: original.ambientHumidity,
+      ambientPressure: original.ambientPressure,
+      receivedCondition: original.receivedCondition,
+      readingCycles: original.readingCycles,
       environmentalNotes: original.environmentalNotes,
       result: original.result,
       technicalConclusion: original.technicalConclusion,
@@ -740,6 +816,8 @@ export const reviseCalibration = asyncHandler(async (req: Request, res: Response
           uResolution: p.uResolution,
           uRepeatability: p.uRepeatability,
           uCombined: p.uCombined,
+          coverageFactor: p.coverageFactor,
+          effectiveDof: p.effectiveDof,
           uncertaintyCalculated: p.uncertaintyCalculated,
           toleranceCalculated: p.toleranceCalculated,
           result: p.result,

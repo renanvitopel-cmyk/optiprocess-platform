@@ -51,7 +51,7 @@ export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument }
               installationLocation: instrument.installationLocation ?? "",
               calibratable: instrument.calibratable,
             }
-          : { tag: "" },
+          : { tag: "", calibratable: true },
       );
     }
   }, [open, instrument, reset]);

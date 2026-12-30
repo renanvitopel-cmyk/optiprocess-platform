@@ -100,6 +100,7 @@ export default function ReferenceStandardDetail() {
 
       <div className="card mb-6 p-5">
         <dl className="grid gap-4 sm:grid-cols-3">
+          <Info label="Código" value={standard.code || "-"} />
           <Info label="Tipo" value={standard.type ?? "-"} />
           <Info label="Faixa de medicao" value={standard.measurementRange ?? "-"} />
           <Info label="Resolucao" value={standard.resolution ?? "-"} />

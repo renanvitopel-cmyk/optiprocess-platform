@@ -61,6 +61,7 @@ export const listReferenceStandards = asyncHandler(async (req: Request, res: Res
       ...(search
         ? {
             OR: [
+              { code: { contains: search, mode: "insensitive" as const } },
               { description: { contains: search, mode: "insensitive" as const } },
               { manufacturer: { contains: search, mode: "insensitive" as const } },
               { model: { contains: search, mode: "insensitive" as const } },
@@ -92,6 +93,7 @@ export const getReferenceStandard = asyncHandler(async (req: Request, res: Respo
 });
 
 const referenceStandardSchema = z.object({
+  code: z.string().nullish(),
   description: z.string().min(2, "Informe a descricao do padrao."),
   type: z.string().nullish(),
   manufacturer: z.string().nullish(),

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, useSearchParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2 } from "lucide-react";
 import { getInstrument, deleteInstrument, getImpactoDaRemocao } from "../../api/instruments";
@@ -37,7 +37,9 @@ export default function PortalInstrumentDetail() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { notify } = useToast();
-  const [tab, setTab] = useState("overview");
+  // A arvore de ativos abre direto na aba dos pontos (?aba=points).
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(searchParams.get("aba") === "points" ? "points" : "overview");
   const [editOpen, setEditOpen] = useState(false);
   const [confirmarRemocao, setConfirmarRemocao] = useState(false);
   const [removendo, setRemovendo] = useState(false);

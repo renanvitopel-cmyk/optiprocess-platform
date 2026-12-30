@@ -19,6 +19,7 @@ import { getApiErrorMessage } from "../../../api/client";
 
 const schema = z
   .object({
+    code: z.string().optional(),
     description: z.string().min(2, "Informe a descricao do padrao."),
     type: z.string().optional(),
     manufacturer: z.string().optional(),
@@ -79,6 +80,7 @@ export function ReferenceStandardFormModal({ open, onClose, onSaved, standard }:
       reset(
         standard
           ? {
+              code: standard.code ?? "",
               description: standard.description,
               type: standard.type ?? "",
               manufacturer: standard.manufacturer ?? "",
@@ -146,13 +148,18 @@ export function ReferenceStandardFormModal({ open, onClose, onSaved, standard }:
       }
     >
       <form id="reference-standard-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-        <TextInput
-          label="Descricao"
-          required
-          placeholder="Ex.: Termometro padrao ITS-90"
-          error={errors.description?.message}
-          {...register("description")}
-        />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <TextInput label="Código" placeholder="Ex.: OP-TE-01" hint="Sai no certificado." {...register("code")} />
+          <div className="sm:col-span-2">
+            <TextInput
+              label="Descricao"
+              required
+              placeholder="Ex.: Termometro padrao ITS-90"
+              error={errors.description?.message}
+              {...register("description")}
+            />
+          </div>
+        </div>
 
         <div className="flex items-center gap-4">
           {previewFoto ? (

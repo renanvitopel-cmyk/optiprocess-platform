@@ -23,6 +23,8 @@ export interface ReferenceStandardCertificate {
 
 export interface ReferenceStandard {
   id: string;
+  /** Codigo interno (ex.: "PCA-0444"), sai na tabela do certificado. */
+  code: string | null;
   description: string;
   type: string | null;
   manufacturer: string | null;

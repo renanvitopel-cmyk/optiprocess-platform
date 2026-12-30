@@ -22,6 +22,16 @@ import { useAuth } from "../../../auth/AuthContext";
 import { useToast } from "../../../components/Toast";
 import { getApiErrorMessage } from "../../../api/client";
 import { clientDisplayName, formatDate, formatFileSize } from "../../../lib/format";
+import type { CalibrationPoint } from "../../../api/types";
+import { resultDecimals } from "../../../lib/metrology";
+
+/** Mesmas casas do certificado: U com dois algarismos significativos, e a linha acompanha. */
+function decimal(v: number | null | undefined, p: CalibrationPoint): string {
+  if (v == null) return "-";
+  const casas = resultDecimals(p.uncertainty);
+  const valor = Math.abs(v) < 0.5 * 10 ** -casas ? 0 : v;
+  return valor.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+}
 
 export default function CalibrationDetail() {
   const { id = "" } = useParams<{ id: string }>();
@@ -169,12 +179,12 @@ export default function CalibrationDetail() {
               <Info label="Validade" value={formatDate(calibration.validUntil)} />
               <Info label="Local" value={calibration.location} />
               <Info label="Metodo / procedimento" value={calibration.procedure || "-"} />
-              <Info label="Fator de abrangencia" value={calibration.coverageFactorK ? `k = ${calibration.coverageFactorK}` : "-"} />
+              {calibration.receivedCondition && <Info label="Condição de recebimento" value={calibration.receivedCondition} />}
               <Info
                 label="Condicoes ambientais"
                 value={
                   calibration.ambientTemperature != null
-                    ? `${calibration.ambientTemperature}°C / ${calibration.ambientHumidity ?? "-"}% UR`
+                    ? `${calibration.ambientTemperature}°C / ${calibration.ambientHumidity ?? "-"}% UR${calibration.ambientPressure != null ? ` / ${calibration.ambientPressure} hPa` : ""}`
                     : "-"
                 }
               />
@@ -193,6 +203,7 @@ export default function CalibrationDetail() {
                 <table className="table-base">
                   <thead>
                     <tr>
+                      <th>Código</th>
                       <th>Padrao</th>
                       <th>Fabricante / Modelo</th>
                       <th>N. de serie</th>
@@ -204,6 +215,7 @@ export default function CalibrationDetail() {
                   <tbody>
                     {calibration.standards.map((s, i) => (
                       <tr key={s.id ?? i}>
+                        <td>{s.code || "-"}</td>
                         <td className="font-medium text-navy-900">{s.description}</td>
                         <td>{[s.manufacturer, s.model].filter(Boolean).join(" / ") || "-"}</td>
                         <td>{s.serialNumber || "-"}</td>
@@ -221,15 +233,17 @@ export default function CalibrationDetail() {
           <div className="card p-5">
             <h2 className="mb-3 font-semibold text-navy-900">Pontos calibrados</h2>
             <div className="table-shell">
-              <table className="table-base">
+              <table className="table-base [&_td]:px-2.5 [&_th]:px-2.5 [&_th]:normal-case">
                 <thead>
                   <tr>
                     <th>Ponto</th>
-                    <th>Valor padrao</th>
-                    <th>Valor indicado</th>
+                    <th title="Valor de referência, do padrão">VR</th>
+                    <th title="Valor indicado, média das leituras">VI</th>
                     <th>Erro</th>
-                    <th>Tolerancia</th>
-                    <th>Incerteza</th>
+                    <th>U</th>
+                    <th>k</th>
+                    <th>Veff</th>
+                    <th>Tolerância</th>
                     <th>Resultado</th>
                   </tr>
                 </thead>
@@ -238,14 +252,16 @@ export default function CalibrationDetail() {
                     <tr key={p.id ?? i}>
                       <td>{p.label ?? "-"}{p.sensorTypeName ? ` (${p.sensorTypeName})` : ""}</td>
                       {p.performed === false ? (
-                        <td colSpan={5} className="text-graphite-500">Nao realizado{p.notes ? ` - ${p.notes}` : ""}</td>
+                        <td colSpan={7} className="text-graphite-500">Nao realizado{p.notes ? ` - ${p.notes}` : ""}</td>
                       ) : (
                         <>
-                          <td>{p.standardValue}</td>
-                          <td>{p.indicatedValue}</td>
-                          <td>{p.error}</td>
-                          <td>{p.tolerance}</td>
-                          <td>{p.uncertainty}</td>
+                          <td>{p.standardValue?.toLocaleString("pt-BR", { maximumFractionDigits: 6 }) ?? "-"}</td>
+                          <td>{decimal(p.indicatedValue, p)}</td>
+                          <td>{decimal(p.error, p)}</td>
+                          <td>{decimal(p.uncertainty, p)}</td>
+                          <td>{(p.coverageFactor ?? calibration.coverageFactorK ?? 2).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</td>
+                          <td>{p.uncertaintyCalculated && p.coverageFactor != null ? p.effectiveDof ?? "Infinito" : "-"}</td>
+                          <td>{p.tolerance != null ? `± ${p.tolerance.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}` : "-"}</td>
                         </>
                       )}
                       <td>

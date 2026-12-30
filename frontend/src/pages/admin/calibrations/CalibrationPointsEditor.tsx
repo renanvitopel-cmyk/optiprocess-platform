@@ -79,8 +79,8 @@ interface CalculoDoPonto {
 
 /**
  * Pontos da calibracao, um cartao por ponto. O tecnico digita so' o que mede - valor do
- * padrao e leituras; media, erro, tolerancia (pelo criterio do ativo), incerteza expandida
- * (GUM) e resultado aparecem calculados no proprio cartao. O que faltar de cadastro para
+ * padrao e leituras; media, erro, tolerancia (pelo criterio do ativo), incerteza (U, k e
+ * Veff, pelo GUM) e resultado aparecem calculados no proprio cartao. O que faltar de cadastro para
  * calcular (criterio do ativo, incerteza do padrao) e' resolvido no painel do topo, sem
  * sair da tela. O servidor refaz as mesmas contas ao salvar.
  */
@@ -97,7 +97,7 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
 
   const points = useWatch({ control, name: "points" });
   const standards = useWatch({ control, name: "standards" });
-  const kTexto = useWatch({ control, name: "coverageFactorK" });
+  const ciclos = useWatch({ control, name: "readingCycles" });
   const decisionRule = useWatch({ control, name: "decisionRule" });
   const instrumentId = useWatch({ control, name: "instrumentId" });
 
@@ -147,7 +147,6 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
     [standards],
   );
   const incertezaAutomatica = padroesComIncerteza.length > 0;
-  const k = Number(kTexto) > 0 ? Number(kTexto) : 2;
   const temCriterio = !!instrument?.toleranceMode && instrument.toleranceValue != null;
   const toleranciaPorPonto = (points ?? []).some((p) => pontoCadastrado(p.instrumentCalibrationPointId)?.tolerancePercent != null);
 
@@ -168,7 +167,6 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
             resolution: instrument?.resolutionValue,
             deviation: stats.deviation,
             n: stats.n,
-            k,
           })
         : null;
     const incerteza = orcamento?.expanded ?? (incertezaAutomatica ? null : parseDecimal(p.uncertainty));
@@ -196,7 +194,7 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
 
   // ---- leituras por ponto (uma vez para a calibracao inteira) ----
   const nLeituras = Math.max(3, ...(points ?? []).map((p) => p.readings.length));
-  function mudarNumeroDeLeituras(n: number) {
+  function mudarLeituras(n: number, novosCiclos: number | null) {
     const atuais = getValues("points");
     const perderiaDado = atuais.some((p) => p.readings.slice(n).some((r) => r.trim() !== ""));
     if (perderiaDado) {
@@ -208,7 +206,11 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
       while (novas.length < n) novas.push("");
       setValue(`points.${i}.readings`, novas, { shouldDirty: true });
     });
+    setValue("readingCycles", novosCiclos, { shouldDirty: true });
   }
+  /** Em ciclos, cada leitura e' uma subida (↑) ou descida (↓) de um ciclo. */
+  const nomeDaLeitura = (li: number) =>
+    ciclos ? `${Math.floor(li / 2) + 1}º ciclo, ${li % 2 === 0 ? "crescente" : "decrescente"}` : `${li + 1}ª leitura`;
 
   // ---- gerar pontos pela faixa do ativo ----
   const [quantidadeParaGerar, setQuantidadeParaGerar] = useState(5);
@@ -253,10 +255,25 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-sm text-graphite-600">
             Leituras por ponto
-            <select className="input h-9 w-16 py-0" value={nLeituras} onChange={(e) => mudarNumeroDeLeituras(Number(e.target.value))}>
-              {[3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                <option key={n} value={n}>{n}</option>
-              ))}
+            <select
+              className="input h-9 w-64 py-0"
+              value={ciclos ? `c${ciclos}` : String(nLeituras)}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.startsWith("c")) mudarLeituras(Number(v.slice(1)) * 2, Number(v.slice(1)));
+                else mudarLeituras(Number(v), null);
+              }}
+            >
+              <optgroup label="Repetidas">
+                {[3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                  <option key={n} value={n}>{n} leituras</option>
+                ))}
+              </optgroup>
+              <optgroup label="Subindo e descendo">
+                {[2, 3].map((n) => (
+                  <option key={n} value={`c${n}`}>{n} ciclos (sobe e desce)</option>
+                ))}
+              </optgroup>
             </select>
           </label>
         </div>
@@ -268,7 +285,6 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
         toleranciaPorPonto={toleranciaPorPonto}
         incertezaAutomatica={incertezaAutomatica}
         padroes={padroesComIncerteza}
-        k={k}
       />
 
       {errors.points?.message && <p className="field-error">{errors.points.message}</p>}
@@ -296,7 +312,7 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
 
               {/* Cabecalho do cartao: qual ponto e o resultado dele */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-50 text-sm font-bold text-navy-800">
                     {index + 1}
                   </span>
@@ -357,25 +373,33 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
                       <span className="field-label">Leituras do instrumento{unidade ? ` (${unidade})` : ""}</span>
                       <div className="flex flex-wrap gap-2">
                         {Array.from({ length: nLeituras }, (_, li) => (
-                          <input
-                            key={li}
-                            className={`${campoNumerico} ${erroDoPonto(index)?.readings?.[li] ? "input-error" : ""}`}
-                            inputMode="decimal"
-                            placeholder={`${li + 1}ª`}
-                            aria-label={`${li + 1}ª leitura do ponto ${index + 1}`}
-                            {...register(`points.${index}.readings.${li}`)}
-                          />
+                          <label key={li} className="block">
+                            {ciclos && (
+                              <span className="mb-0.5 block text-center text-xs text-graphite-500" aria-hidden="true">
+                                {Math.floor(li / 2) + 1}º {li % 2 === 0 ? "sobe ↑" : "desce ↓"}
+                              </span>
+                            )}
+                            <input
+                              className={`${campoNumerico} ${erroDoPonto(index)?.readings?.[li] ? "input-error" : ""}`}
+                              inputMode="decimal"
+                              placeholder={ciclos ? undefined : `${li + 1}ª`}
+                              aria-label={`${nomeDaLeitura(li)}, ponto ${index + 1}`}
+                              {...register(`points.${index}.readings.${li}`)}
+                            />
+                          </label>
                         ))}
                       </div>
                     </div>
                   </div>
 
                   {/* O que o sistema calcula */}
-                  <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-graphite-100 bg-graphite-100 sm:grid-cols-4">
+                  <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-graphite-100 bg-graphite-100 sm:grid-cols-3">
                     <Valor titulo="Média das leituras" valor={fmt(c?.media)} />
                     <Valor titulo="Erro (média − padrão)" valor={fmtComSinal(c?.erro)} destaque={c?.resultado === "FAIL"} />
                     <Valor titulo="Tolerância" valor={c?.tolerancia != null ? `± ${fmt(c.tolerancia)}` : "falta o critério"} vazio={c?.tolerancia == null} />
                     <Valor titulo="Incerteza (U)" valor={c?.incerteza != null ? `± ${fmt(c.incerteza)}` : incertezaAutomatica ? "-" : "falta a U do padrão"} vazio={c?.incerteza == null} />
+                    <Valor titulo="k" valor={c?.orcamento ? c.orcamento.k.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "-"} />
+                    <Valor titulo="Veff" valor={c?.orcamento ? String(c.orcamento.effectiveDof ?? "Infinito") : "-"} />
                   </div>
 
                   {c?.orcamento && (
@@ -388,7 +412,7 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
                       {abertos.has(index) ? "Esconder memória de cálculo" : "Ver memória de cálculo da incerteza"}
                     </button>
                   )}
-                  {c?.orcamento && abertos.has(index) && <MemoriaDeCalculo orcamento={c.orcamento} k={k} />}
+                  {c?.orcamento && abertos.has(index) && <MemoriaDeCalculo orcamento={c.orcamento} />}
                 </>
               ) : (
                 <div className="mt-3">
@@ -453,7 +477,7 @@ export function CalibrationPointsEditor({ instrument, registeredPoints, savedIns
 function Valor({ titulo, valor, destaque = false, vazio = false }: { titulo: string; valor: string; destaque?: boolean; vazio?: boolean }) {
   return (
     <div className="bg-graphite-50 px-3 py-2">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-graphite-500">{titulo}</p>
+      <p className="text-xs font-medium text-graphite-500">{titulo}</p>
       <p
         className={`mt-0.5 tabular-nums ${
           vazio ? "text-xs italic text-safety-yellow-dark" : destaque ? "font-semibold text-safety-red" : "font-semibold text-navy-900"
@@ -484,7 +508,7 @@ function SeloDoResultado({ resultado }: { resultado: "PASS" | "FAIL" | null }) {
 }
 
 /** Orcamento de incerteza do ponto - de onde saiu o U, parcela por parcela. */
-function MemoriaDeCalculo({ orcamento: o, k }: { orcamento: UncertaintyBudget; k: number }) {
+function MemoriaDeCalculo({ orcamento: o }: { orcamento: UncertaintyBudget }) {
   return (
     <div className="mt-2 rounded-lg bg-navy-50/50 px-3 py-2 text-xs text-graphite-600">
       <p className="mb-1 font-semibold text-navy-900">Incerteza pelo GUM (incertezas-padrão de cada parcela)</p>
@@ -494,8 +518,11 @@ function MemoriaDeCalculo({ orcamento: o, k }: { orcamento: UncertaintyBudget; k
         <p>Repetibilidade (desvio ÷ √n): {fmt(o.uRepeatability, 5)}</p>
         <p>Combinada (√ soma dos quadrados): {fmt(o.uCombined, 5)}</p>
       </div>
+      <p className="mt-1">
+        Graus de liberdade efetivos (Welch-Satterthwaite): Veff = {o.effectiveDof ?? "infinito"}, que na distribuição t dá k = {fmt(o.k, 2)} para 95,45%.
+      </p>
       <p className="mt-1 font-semibold text-navy-900">
-        U = k × combinada = {fmt(k, 2)} × {fmt(o.uCombined, 5)} = {fmt(o.expanded, 5)}
+        U = k × combinada = {fmt(o.k, 2)} × {fmt(o.uCombined, 5)} = {fmt(o.expanded, 5)}
       </p>
     </div>
   );
@@ -512,14 +539,12 @@ function PainelDoCalculo({
   toleranciaPorPonto,
   incertezaAutomatica,
   padroes,
-  k,
 }: {
   instrument?: Instrument;
   temCriterio: boolean;
   toleranciaPorPonto: boolean;
   incertezaAutomatica: boolean;
   padroes: StandardUncertainty[];
-  k: number;
 }) {
   const [editando, setEditando] = useState(false);
   const unidade = instrument?.unit ? ` ${instrument.unit}` : "";
@@ -565,7 +590,7 @@ function PainelDoCalculo({
           <p className="mt-1 text-graphite-600">
             Calculada a partir do padrão (U = {padroes.map((p) => `${fmt(p.expandedUncertainty)}${p.uncertaintyMode === "PERCENT_READING" ? "%" : unidade}`).join(" e ")}),
             da resolução do instrumento{instrument?.resolutionValue ? ` (${fmt(instrument.resolutionValue)}${unidade})` : " (não cadastrada - conta como zero)"} e
-            da repetibilidade das leituras, com k = {fmt(k, 2)}.
+            da repetibilidade das leituras. O k e o Veff de cada ponto também saem dessa conta.
           </p>
         ) : (
           <>

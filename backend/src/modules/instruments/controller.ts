@@ -96,6 +96,63 @@ export const listInstruments = asyncHandler(async (req: Request, res: Response) 
   res.json(buildPagedResult(withPhoto, total, pageParams));
 });
 
+/**
+ * Arvore da tela Ativos: cliente > ativo > pontos de calibracao, tudo de uma vez.
+ *
+ * Vem sem paginacao de proposito: a tela separa por cliente, e uma pagina cortaria a arvore
+ * de um cliente no meio. Por isso so os campos que a arvore mostra; a ficha completa
+ * continua em GET /instruments/:id. Busca e filtro de situacao sao feitos na tela.
+ */
+export const listInstrumentTree = asyncHandler(async (req: Request, res: Response) => {
+  await assertServiceAccess(req, ["CALIBRATION"]);
+  const instruments = await prisma.instrument.findMany({
+    where: { deletedAt: null, calibratable: true, ...clientScopeFilter(req) },
+    orderBy: [{ tag: "asc" }, { createdAt: "asc" }],
+    select: {
+      id: true,
+      clientId: true,
+      type: true,
+      tag: true,
+      description: true,
+      manufacturer: true,
+      model: true,
+      serialNumber: true,
+      installationLocation: true,
+      photoKey: true,
+      photoFileName: true,
+      status: true,
+      lastCalibrationDate: true,
+      nextDueDate: true,
+      client: { select: { id: true, companyName: true, tradeName: true } },
+      instrumentCalibrationPoints: {
+        where: { active: true, deletedAt: null },
+        orderBy: { sortOrder: "asc" },
+        select: {
+          id: true,
+          label: true,
+          measurementRange: true,
+          unit: true,
+          lastCalibrationDate: true,
+          nextDueDate: true,
+          measurementType: { select: { name: true } },
+          sensorType: { select: { name: true } },
+        },
+      },
+    },
+  });
+
+  const comFoto = await attachPhotoUrl(instruments.map(withDerivedStatus));
+  res.json(
+    comFoto.map(({ photoKey: _photoKey, instrumentCalibrationPoints, ...i }) => ({
+      ...i,
+      instrumentCalibrationPoints: instrumentCalibrationPoints.map((p) => ({
+        ...p,
+        derivedStatus: deriveDueStatus(p.nextDueDate),
+      })),
+    })),
+  );
+});
+
 export const getInstrument = asyncHandler(async (req: Request, res: Response) => {
   await assertServiceAccess(req, ["CALIBRATION"]);
   const instrument = await prisma.instrument.findFirst({

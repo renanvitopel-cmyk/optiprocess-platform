@@ -1,6 +1,13 @@
 import { api } from "./client";
 import type { PagedResult } from "./client";
-import type { AttachmentCategory, CalibrationAttachment, Instrument, InstrumentStatus } from "./types";
+import type {
+  AttachmentCategory,
+  CalibrationAttachment,
+  ClientRef,
+  Instrument,
+  InstrumentCalibrationPoint,
+  InstrumentStatus,
+} from "./types";
 
 export interface ListInstrumentsParams {
   page?: number;
@@ -12,6 +19,36 @@ export interface ListInstrumentsParams {
 
 export async function listInstruments(params: ListInstrumentsParams = {}): Promise<PagedResult<Instrument>> {
   const { data } = await api.get<PagedResult<Instrument>>("/instruments", { params });
+  return data;
+}
+
+/** Ponto de calibracao como aparece na arvore de ativos (so o que a tela mostra). */
+export type PontoDaArvore = Pick<
+  InstrumentCalibrationPoint,
+  "id" | "label" | "measurementRange" | "unit" | "lastCalibrationDate" | "nextDueDate" | "derivedStatus"
+> & { measurementType: { name: string } | null; sensorType: { name: string } | null };
+
+export type AtivoDaArvore = Pick<
+  Instrument,
+  | "id"
+  | "clientId"
+  | "type"
+  | "tag"
+  | "description"
+  | "manufacturer"
+  | "model"
+  | "serialNumber"
+  | "installationLocation"
+  | "photoUrl"
+  | "status"
+  | "derivedStatus"
+  | "lastCalibrationDate"
+  | "nextDueDate"
+> & { client: ClientRef; instrumentCalibrationPoints: PontoDaArvore[] };
+
+/** Todos os ativos com seus pontos, sem paginacao - a tela agrupa por cliente. */
+export async function listInstrumentTree(): Promise<AtivoDaArvore[]> {
+  const { data } = await api.get<AtivoDaArvore[]>("/instruments/arvore");
   return data;
 }
 

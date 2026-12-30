@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2, Plus, BadgeCheck } from "lucide-react";
 import { deleteInstrument, getInstrument } from "../../../api/instruments";
@@ -38,7 +38,10 @@ export default function InstrumentDetail() {
   const canManage = user?.role === "ADMIN" || user?.role === "TECHNICIAN";
   const isAdmin = user?.role === "ADMIN";
 
-  const [tab, setTab] = useState("overview");
+  // A arvore de ativos abre direto na aba dos pontos (?aba=points).
+  const [searchParams] = useSearchParams();
+  const abaPedida = searchParams.get("aba");
+  const [tab, setTab] = useState(TABS.some((t) => t.id === abaPedida) ? abaPedida! : "overview");
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);

@@ -24,6 +24,9 @@ export const ClientPicker = forwardRef<HTMLSelectElement, ClientPickerProps>(fun
 
   return (
     <SelectInput
+      // Um <select> sem as opcoes nao consegue mostrar o cliente ja escolhido. Quando a lista
+      // chega, o campo e' refeito e o formulario devolve a ele o valor que ja tinha.
+      key={data ? "com-clientes" : "carregando"}
       ref={ref}
       label={label}
       required={required}

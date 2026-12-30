@@ -113,6 +113,8 @@ export function InstrumentFormModal({ open, onClose, onSaved, instrument, initia
           : {
               clientId: initialClientId ?? "",
               tag: "",
+              // Desmarcado, o ativo recem-cadastrado nao apareceria na arvore de Ativos.
+              calibratable: true,
             },
       );
     }

@@ -4,6 +4,7 @@ import { requireRole, CMMS_PLANNING_ROLES, CMMS_ADMIN_ROLES } from "../../middle
 import { uploadAny, uploadImage } from "../../middleware/upload";
 import {
   listInstruments,
+  listInstrumentTree,
   getInstrument,
   createInstrument,
   updateInstrument,
@@ -28,6 +29,8 @@ instrumentsRouter.use(requireAuth);
 // Ler a lista de ativos e' aberto a qualquer usuario da empresa (o clientScopeFilter ja
 // limita a propria).
 instrumentsRouter.get("/", listInstruments);
+// Antes de "/:id", senao "arvore" seria lido como id de um ativo.
+instrumentsRouter.get("/arvore", listInstrumentTree);
 instrumentsRouter.get("/:id", getInstrument);
 // CLIENT tambem pode cadastrar/editar os proprios ativos (o TAG e cadastrado pelo cliente
 // ou pela OptiProcess); o controller forca clientId para a propria empresa quando for CLIENT

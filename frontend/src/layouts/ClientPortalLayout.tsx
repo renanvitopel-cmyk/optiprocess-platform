@@ -8,6 +8,7 @@ import { getPortalNav, PORTAL_NAV_PADRAO_FECHADO } from "./portalNav";
 import { CmmsLogo } from "../components/CmmsLogo";
 import { clientDisplayName } from "../lib/format";
 import { Logo } from "../components/Logo";
+import { AvisoDeVersaoNova } from "../components/AvisoDeVersaoNova";
 
 const COLLAPSE_KEY = "optiprocess-portal-sidebar-collapsed";
 const SECOES_KEY = "optiprocess-portal-secoes-fechadas";
@@ -238,6 +239,7 @@ export function ClientPortalLayout() {
             )}
           </Link>
         </header>
+        <AvisoDeVersaoNova />
         <main className="flex-1 px-4 py-6 sm:px-6">
           <Outlet />
         </main>

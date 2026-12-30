@@ -176,8 +176,8 @@ const pointSchema = z
     performed: z.boolean().optional(),
     notes: z.string().nullish(),
     standardValue: z.coerce.number().nullish(),
-    // Repetibilidade: no minimo 3 leituras por ponto, pra calcular media (valor indicado),
-    // erro e desvio padrao de verdade - nunca digitados soltos, sempre derivados daqui
+    // Uma leitura ou mais por ponto: media (valor indicado), erro e, com duas ou mais, desvio
+    // padrao (repetibilidade) - nunca digitados soltos, sempre derivados daqui
     // (ver mediaEDesvio). indicatedValue/error/deviation continuam gravados no ponto so'
     // como resultado calculado, pra ficar facil de ler/mostrar no PDF sem recalcular.
     readings: z.array(z.coerce.number()).optional(),
@@ -196,8 +196,8 @@ const pointSchema = z
     if (point.standardValue == null) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["standardValue"], message: "Valor padrao e obrigatorio quando o ponto foi calibrado." });
     }
-    if (!point.readings || point.readings.length < 3) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["readings"], message: "Inclua pelo menos 3 medicoes para este ponto." });
+    if (!point.readings || point.readings.length < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["readings"], message: "Inclua pelo menos 1 medicao para este ponto." });
     }
   });
 
@@ -267,7 +267,7 @@ function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo
 
   if (ctx.cycles && readings?.length !== ctx.cycles * 2) {
     throw new ValidationError(
-      `Ponto ${nome}: em ${ctx.cycles} ciclos sao ${ctx.cycles * 2} leituras (crescente e decrescente de cada ciclo).`,
+      `Ponto ${nome}: em ${ctx.cycles} ciclo(s) sao ${ctx.cycles * 2} leituras (crescente e decrescente de cada ciclo).`,
     );
   }
   const stats = readingStats(readings ?? [], p.standardValue);
@@ -289,6 +289,8 @@ function pontoComCalculos(p: PontoEntrada, index: number, ctx: ContextoDoCalculo
     resolution: ctx.instrument.resolutionValue,
     deviation: stats.deviation,
     n: stats.n,
+    cycles: ctx.cycles,
+    readings,
   });
   const uncertainty = budget?.expanded ?? incertezaDigitada ?? null;
   if (uncertainty == null) {
@@ -397,7 +399,7 @@ const calibrationSchema = z.object({
   environmentalNotes: z.string().nullish(),
   receivedCondition: z.string().nullish(),
   // 1 ciclo daria so' 2 leituras, abaixo do minimo de repetibilidade.
-  readingCycles: z.number().int().min(2).max(5).nullish(),
+  readingCycles: z.number().int().min(1).max(5).nullish(),
   result: z.nativeEnum(CalibrationResult),
   technicalConclusion: z.string().min(1),
   observations: z.string().nullish(),

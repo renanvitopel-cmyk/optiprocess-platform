@@ -546,6 +546,7 @@ const calibrationPointSchema = z.object({
   unit: z.string().nullish(),
   // MeasurementFieldProfile.TEMPERATURE
   targetTemperature: z.coerce.number().nullish(),
+  targetTemperatures: z.array(z.number()).max(30, "Informe no maximo 30 temperaturas.").optional(),
   tolerancePercent: z.coerce.number().nullish(),
   // MeasurementFieldProfile.SCALE (balanca)
   zeroValue: z.coerce.number().nullish(),
@@ -554,6 +555,20 @@ const calibrationPointSchema = z.object({
   sortOrder: z.coerce.number().int().optional(),
 });
 
+/** Mantem a lista de temperaturas e a primeira delas (targetTemperature) sempre de acordo,
+ * tambem quando a tela aberta no navegador e' de antes da lista e so' manda uma. */
+function comTemperaturas<T extends { targetTemperature?: number | null; targetTemperatures?: number[] }>(
+  data: T,
+  atual?: { targetTemperature: number | null },
+): T {
+  if (data.targetTemperatures) {
+    const lista = [...new Set(data.targetTemperatures)];
+    return { ...data, targetTemperatures: lista, targetTemperature: lista[0] ?? null };
+  }
+  if (data.targetTemperature === undefined || data.targetTemperature === atual?.targetTemperature) return data;
+  return { ...data, targetTemperatures: data.targetTemperature == null ? [] : [data.targetTemperature] };
+}
+
 export const createInstrumentCalibrationPoint = asyncHandler(async (req: Request, res: Response) => {
   const instrument = await prisma.instrument.findFirst({
     where: { id: req.params.id, deletedAt: null, ...clientScopeFilter(req) },
@@ -561,7 +576,7 @@ export const createInstrumentCalibrationPoint = asyncHandler(async (req: Request
   });
   if (!instrument) throw new NotFoundError("Ativo");
 
-  const data = calibrationPointSchema.parse(req.body);
+  const data = comTemperaturas(calibrationPointSchema.parse(req.body));
   const point = await prisma.instrumentCalibrationPoint.create({
     data: { ...data, instrumentId: instrument.id, createdById: req.user?.sub },
     include: { measurementType: true, sensorType: true },
@@ -590,7 +605,10 @@ export const updateInstrumentCalibrationPoint = asyncHandler(async (req: Request
   });
   if (!existing) throw new NotFoundError("Ponto de calibracao");
 
-  const data = calibrationPointSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
+  const data = comTemperaturas(
+    calibrationPointSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body),
+    existing,
+  );
   const point = await prisma.instrumentCalibrationPoint.update({
     where: { id: existing.id },
     data,

@@ -153,6 +153,10 @@ function dofFromCoverageFactor(k: number): number {
  * - resolucao do instrumento: distribuicao retangular, res / (2*raiz(3));
  * - repetibilidade: desvio padrao das leituras / raiz(n), com n-1 graus de liberdade.
  *
+ * Com um ciclo so' (uma leitura subindo e uma descendo) nada foi repetido: a diferenca entre
+ * as duas e' histerese, e entra no lugar da repetibilidade como distribuicao retangular,
+ * h / (2*raiz(3)), com infinitos graus (EURAMET cg-17).
+ *
  * Veff sai da formula de Welch-Satterthwaite, uc^4 / soma(ui^4 / vi); k sai da t de Student
  * com Veff graus; U = k x uc. Sem incerteza de nenhum padrao nao ha base: devolve null.
  */
@@ -162,6 +166,9 @@ export function uncertaintyBudget(input: {
   resolution?: number | null;
   deviation: number | null;
   n: number;
+  /** Ciclos crescente/decrescente e as leituras, na ordem - so' importam com 1 ciclo. */
+  cycles?: number | null;
+  readings?: number[];
 }): UncertaintyBudget | null {
   const partials = input.standards
     .map((s) => ({
@@ -173,13 +180,16 @@ export function uncertaintyBudget(input: {
 
   const uStandard = Math.sqrt(partials.reduce((acc, p) => acc + p.u ** 2, 0));
   const uResolution = input.resolution && input.resolution > 0 ? input.resolution / (2 * Math.sqrt(3)) : 0;
-  const uRepeatability = input.deviation != null && input.n > 1 ? input.deviation / Math.sqrt(input.n) : 0;
+  const singleCycle = input.cycles === 1 && input.readings?.length === 2;
+  const uRepeatability = singleCycle
+    ? Math.abs(input.readings![0] - input.readings![1]) / (2 * Math.sqrt(3))
+    : input.deviation != null && input.n > 1 ? input.deviation / Math.sqrt(input.n) : 0;
   const uCombined = Math.sqrt(uStandard ** 2 + uResolution ** 2 + uRepeatability ** 2);
 
-  // Parcela com infinitos graus (resolucao, padrao com k = 2) nao entra na soma.
+  // Parcela com infinitos graus (resolucao, histerese, padrao com k = 2) nao entra na soma.
   const sum =
     partials.reduce((acc, p) => acc + p.u ** 4 / p.dof, 0) +
-    (uRepeatability > 0 ? uRepeatability ** 4 / (input.n - 1) : 0);
+    (uRepeatability > 0 && !singleCycle ? uRepeatability ** 4 / (input.n - 1) : 0);
   const dof = sum > 0 ? uCombined ** 4 / sum : Infinity;
   // Trunca, nunca arredonda para cima: menos graus dao um k maior, a favor da seguranca. O
   // 1e-9 e' so para 2,9999999 (ruido de conta) nao virar 2.

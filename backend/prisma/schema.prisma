@@ -524,7 +524,10 @@ model InstrumentCalibrationPoint {
   // padrao de snapshot-editavel ja usado em padrao de referencia e calibration standard.
   unit                       String?
   // Especificos de MeasurementFieldProfile.TEMPERATURE.
+  // Um mesmo sensor pode ser calibrado em varias temperaturas: cada uma vira uma linha do
+  // certificado. targetTemperature guarda sempre a primeira da lista.
   targetTemperature          Float?
+  targetTemperatures         Float[]          @default([])
   tolerancePercent           Float?
   // Especificos de MeasurementFieldProfile.SCALE (balanca).
   zeroValue                  Float?

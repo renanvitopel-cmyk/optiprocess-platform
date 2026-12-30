@@ -12,7 +12,7 @@ export interface InstrumentCalibrationPointInput {
   sensorTypeId?: string | null;
   measurementRange?: string | null;
   unit?: string | null;
-  targetTemperature?: number | null;
+  targetTemperatures?: number[];
   tolerancePercent?: number | null;
   zeroValue?: number | null;
   spanValue?: number | null;

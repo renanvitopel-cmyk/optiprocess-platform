@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Plus, Pencil, Trash2, X } from "lucide-react";
 import {
   listInstrumentCalibrationPoints,
   createInstrumentCalibrationPoint,
@@ -15,6 +15,7 @@ import { listSensorTypes } from "../api/sensorTypes";
 import type { InstrumentCalibrationPoint, MeasurementFieldProfile } from "../api/types";
 import { Modal } from "./Modal";
 import { TextInput, SelectInput } from "./form/Field";
+import { parseDecimal } from "./form/UncertaintyFields";
 import { StatusBadge } from "./StatusBadge";
 import { EmptyState } from "./EmptyState";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -33,7 +34,10 @@ const schema = z.object({
   sensorTypeId: z.string().optional(),
   measurementRange: z.string().optional(),
   unit: z.string().optional(),
-  targetTemperature: numeroOpcional,
+  // Uma ou mais temperaturas: cada uma vira uma linha do ponto na calibracao.
+  targetTemperatures: z.array(
+    z.string().refine((v) => !v.trim() || parseDecimal(v) != null, "Digite apenas números."),
+  ),
   tolerancePercent: numeroOpcional,
   zeroValue: numeroOpcional,
   spanValue: numeroOpcional,
@@ -41,11 +45,17 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
+export function temperaturasDoPonto(p: InstrumentCalibrationPoint): number[] {
+  if (p.targetTemperatures?.length) return p.targetTemperatures;
+  return p.targetTemperature != null ? [p.targetTemperature] : [];
+}
+
 /** Resumo do que o ponto pede alem de faixa/unidade, pra mostrar na listagem sem abrir o
  * formulario. */
 function resumoDosCamposExtras(p: InstrumentCalibrationPoint): string | null {
-  if (p.targetTemperature != null || p.tolerancePercent != null) {
-    const alvo = p.targetTemperature != null ? `${p.targetTemperature}${p.unit ?? ""}` : "-";
+  const temperaturas = temperaturasDoPonto(p);
+  if (temperaturas.length > 0 || p.tolerancePercent != null) {
+    const alvo = temperaturas.length > 0 ? `${temperaturas.map((t) => t.toLocaleString("pt-BR")).join(" / ")} ${p.unit ?? ""}`.trim() : "-";
     const tol = p.tolerancePercent != null ? ` ± ${p.tolerancePercent}%` : "";
     return `Alvo: ${alvo}${tol}`;
   }
@@ -88,12 +98,15 @@ export function InstrumentCalibrationPoints({
     staleTime: 60_000,
   });
 
-  const { register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm<FormValues>({
+  const { register, handleSubmit, reset, watch, setValue, setFocus, formState: { errors, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
   });
 
   const measurementTypeId = watch("measurementTypeId");
   const sensorTypeId = watch("sensorTypeId");
+  const temperaturas = watch("targetTemperatures") ?? [""];
+  const toleranciaPercentual = watch("tolerancePercent") as unknown;
+  const unidade = watch("unit");
   const fieldProfile: MeasurementFieldProfile =
     measurementTypes?.find((t) => t.id === measurementTypeId)?.fieldProfile ?? "GENERIC";
 
@@ -110,6 +123,7 @@ export function InstrumentCalibrationPoints({
       sensorTypeId: "",
       measurementRange: "",
       unit: "",
+      targetTemperatures: [""],
       calibrationFrequencyMonths: instrumentCalibrationFrequencyMonths ?? undefined,
     });
     setEditing(null);
@@ -123,7 +137,9 @@ export function InstrumentCalibrationPoints({
       sensorTypeId: point.sensorTypeId ?? "",
       measurementRange: point.measurementRange ?? "",
       unit: point.unit ?? "",
-      targetTemperature: point.targetTemperature ?? undefined,
+      targetTemperatures: temperaturasDoPonto(point).length
+        ? temperaturasDoPonto(point).map((t) => String(t).replace(".", ","))
+        : [""],
       tolerancePercent: point.tolerancePercent ?? undefined,
       zeroValue: point.zeroValue ?? undefined,
       spanValue: point.spanValue ?? undefined,
@@ -148,7 +164,10 @@ export function InstrumentCalibrationPoints({
         sensorTypeId: values.sensorTypeId || null,
         measurementRange: values.measurementRange || null,
         unit: values.unit || null,
-        targetTemperature: fieldProfile === "TEMPERATURE" ? values.targetTemperature ?? null : null,
+        targetTemperatures:
+          fieldProfile === "TEMPERATURE"
+            ? values.targetTemperatures.map((t) => parseDecimal(t)).filter((t): t is number => t != null)
+            : [],
         tolerancePercent: fieldProfile === "TEMPERATURE" ? values.tolerancePercent ?? null : null,
         zeroValue: fieldProfile === "SCALE" ? values.zeroValue ?? null : null,
         spanValue: fieldProfile === "SCALE" ? values.spanValue ?? null : null,
@@ -293,10 +312,53 @@ export function InstrumentCalibrationPoints({
           </div>
 
           {fieldProfile === "TEMPERATURE" && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextInput label="Temperatura a ser calibrada" type="number" step="any" {...register("targetTemperature")} />
-              <TextInput label="Tolerancia (%)" type="number" step="any" {...register("tolerancePercent")} />
-            </div>
+            <>
+              <fieldset>
+                <legend className="field-label">Temperaturas a calibrar{unidade ? ` (${unidade})` : ""}</legend>
+                <div className="flex flex-wrap items-center gap-2">
+                  {temperaturas.map((_, i) => (
+                    <div key={i} className="relative">
+                      <input
+                        className={`input w-24 ${temperaturas.length > 1 ? "pr-7" : ""} ${errors.targetTemperatures?.[i] ? "input-error" : ""}`}
+                        inputMode="decimal"
+                        placeholder={i === 0 ? "Ex.: 50" : undefined}
+                        aria-label={`${i + 1}ª temperatura`}
+                        {...register(`targetTemperatures.${i}`)}
+                      />
+                      {temperaturas.length > 1 && (
+                        <button
+                          type="button"
+                          className="absolute inset-y-0 right-0 px-2 text-graphite-400 hover:text-safety-red"
+                          aria-label={`Remover ${i + 1}ª temperatura`}
+                          onClick={() => setValue("targetTemperatures", temperaturas.filter((__, j) => j !== i))}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => {
+                      setValue("targetTemperatures", [...temperaturas, ""]);
+                      setTimeout(() => setFocus(`targetTemperatures.${temperaturas.length}`));
+                    }}
+                  >
+                    <Plus className="h-4 w-4" /> Adicionar temperatura
+                  </button>
+                </div>
+                {errors.targetTemperatures && <p className="field-error">Digite apenas números.</p>}
+                <p className="field-hint">Na calibração, cada temperatura já vem aberta neste ponto e sai como uma linha do certificado.</p>
+              </fieldset>
+              <TextInput
+                label="Tolerancia (%)"
+                type="number"
+                step="any"
+                hint={Number(toleranciaPercentual) === 0 && String(toleranciaPercentual ?? "") !== "" ? "Com 0%, qualquer diferença reprova o ponto. Deixe em branco para usar o critério do ativo." : undefined}
+                {...register("tolerancePercent")}
+              />
+            </>
           )}
 
           {fieldProfile === "SCALE" && (

@@ -457,8 +457,12 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
 
     numbered(n++, "Notas");
     const algumaCalculada = cal.points.some((p) => p.uncertaintyCalculated && p.coverageFactor != null);
+    // Com uma leitura so' nao ha media nem repetibilidade: as notas dizem o que foi feito.
+    const comMedicao = cal.points.filter((p) => p.performed !== false && p.readings.length > 0);
+    const leituraUnica = comMedicao.length > 0 && comMedicao.every((p) => p.readings.length === 1);
+    const algumaUnica = comMedicao.some((p) => p.readings.length === 1);
     bullet(
-      "VR = valor de referência, do padrão. VI = valor indicado pelo instrumento, média das leituras. Erro = VI - VR. " +
+      `VR = valor de referência, do padrão. VI = valor indicado pelo instrumento, ${leituraUnica ? "em uma leitura por ponto" : "média das leituras"}. Erro = VI - VR. ` +
         "U = incerteza expandida. k = fator de abrangência. Veff = graus de liberdade efetivos.",
     );
     if (algumaCalculada) {
@@ -469,8 +473,12 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
       );
       bullet(
         "A incerteza padrão foi estimada conforme o GUM e a publicação EA-4/02, combinando a incerteza do padrão (conforme " +
-          "seu certificado), a resolução do instrumento e a repetibilidade das leituras. Veff foi obtido pela fórmula de " +
-          "Welch-Satterthwaite.",
+          (leituraUnica
+            ? "seu certificado) e a resolução do instrumento. Com uma leitura por ponto, a repetibilidade não foi avaliada. "
+            : cal.readingCycles === 1
+              ? "seu certificado), a resolução do instrumento e a histerese (diferença entre a leitura crescente e a decrescente). "
+              : `seu certificado), a resolução do instrumento e a repetibilidade das leituras${algumaUnica ? " (nos pontos com mais de uma leitura)" : ""}. `) +
+          "Veff foi obtido pela fórmula de Welch-Satterthwaite.",
       );
     } else {
       bullet(
@@ -528,7 +536,8 @@ export function buildCertificatePdf(data: CertificateData): Promise<Buffer> {
     const comLeituras = realizados.filter((p) => p.readings.length > 0);
     const ciclos = cal.readingCycles ?? 0;
     const nLeituras = Math.max(0, ...comLeituras.map((p) => p.readings.length));
-    if (nLeituras > 0) {
+    // Com uma leitura por ponto ela e' o proprio VI da tabela de resultados: nao se repete.
+    if (nLeituras > 1) {
       const colunas = Array.from({ length: nLeituras }, (_, i) =>
         ciclos ? (i % 2 === 0 ? "Crescente" : "Decrescente") : `${i + 1}ª`,
       );

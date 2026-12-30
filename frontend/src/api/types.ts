@@ -220,6 +220,8 @@ export interface InstrumentCalibrationPoint {
   sensorType?: SensorType | null;
   measurementRange: string | null;
   unit: string | null;
+  /** Temperaturas em que o ponto e' calibrado; targetTemperature e' a primeira delas. */
+  targetTemperatures?: number[];
   targetTemperature: number | null;
   tolerancePercent: number | null;
   zeroValue: number | null;

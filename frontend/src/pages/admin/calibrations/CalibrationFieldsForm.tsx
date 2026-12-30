@@ -32,7 +32,7 @@ const pointSchema = z
     performed: z.boolean(),
     notes: z.string().optional(),
     standardValue: z.string().optional(),
-    // Repetibilidade: no minimo 3 leituras - media, erro, desvio, tolerancia, incerteza e
+    // Uma leitura ou mais - media, erro, desvio, tolerancia, incerteza e
     // resultado saem delas (ver CalibrationPointsEditor e o recalculo no servidor).
     readings: z.array(z.string()),
     // So' digitados quando faltar cadastro para calcular (ativo sem criterio de aceitacao,
@@ -53,8 +53,8 @@ const pointSchema = z
     point.readings.forEach((r, i) => {
       if (parseDecimal(r) == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["readings", i], message: "Obrigatorio." });
     });
-    if (point.readings.length < 3) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["readings"], message: "Inclua pelo menos 3 medicoes." });
+    if (point.readings.length < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["readings"], message: "Inclua pelo menos 1 medicao." });
     }
   });
 
@@ -131,7 +131,15 @@ function toPayload(values: FormValues) {
     ambientTemperature: parseDecimal(values.ambientTemperature),
     ambientHumidity: parseDecimal(values.ambientHumidity),
     ambientPressure: parseDecimal(values.ambientPressure),
-    points: values.points.map((p) => ({
+    // Ponto nao calibrado que tinha varias temperaturas vai uma vez so', com o motivo.
+    points: values.points
+      .filter(
+        (p, i, todos) =>
+          p.performed ||
+          !p.instrumentCalibrationPointId ||
+          todos.findIndex((q) => q.instrumentCalibrationPointId === p.instrumentCalibrationPointId) === i,
+      )
+      .map((p) => ({
       ...p,
       standardValue: parseDecimal(p.standardValue),
       readings: p.performed ? p.readings.map((r) => parseDecimal(r) ?? 0) : [],
@@ -173,7 +181,7 @@ function toFormValues(calibration: Calibration): FormValues {
           performed: p.performed ?? true,
           notes: p.notes ?? "",
           standardValue: paraTexto(p.standardValue),
-          readings: p.readings?.length ? p.readings.map((r) => paraTexto(r.value)) : ["", "", ""],
+          readings: p.readings?.length ? p.readings.map((r) => paraTexto(r.value)) : [""],
           // So' os valores digitados a mao voltam para o campo; os calculados o editor
           // recalcula na tela.
           tolerance: p.toleranceCalculated ? "" : paraTexto(p.tolerance),

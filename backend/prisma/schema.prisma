@@ -437,6 +437,11 @@ model Instrument {
   id                         String           @id @default(uuid())
   clientId                   String
   client                     Client           @relation(fields: [clientId], references: [id])
+  // Maquina ou linha de que este ativo faz parte. Opcional: vazio = direto na empresa.
+  // Sempre um ativo da mesma empresa (conferido no controller).
+  parentId                   String?
+  parent                     Instrument?      @relation("AtivoDentroDe", fields: [parentId], references: [id], onDelete: SetNull)
+  children                   Instrument[]     @relation("AtivoDentroDe")
   type                       String
   tag                        String?
   // Nome do ativo em linguagem de gente ("Compressor de ar - Linha 4"). Junto com o TAG e'
@@ -488,6 +493,7 @@ model Instrument {
   instrumentCalibrationPoints InstrumentCalibrationPoint[]
 
   @@index([clientId])
+  @@index([parentId])
   @@index([status])
   @@index([nextDueDate])
   @@map("instruments")

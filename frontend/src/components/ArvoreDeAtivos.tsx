@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { BadgeCheck, ChevronDown, ChevronRight, CircleDot, Gauge, Search } from "lucide-react";
+import { BadgeCheck, ChevronDown, ChevronRight, CircleDot, Factory, Gauge, Plus, Search } from "lucide-react";
 import type { AtivoDaArvore, PontoDaArvore } from "../api/instruments";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "../lib/format";
 
-// Pecas da arvore de ativos (equipamento > pontos de calibracao), usadas na gestao, onde
+// Pecas da arvore de ativos (maquina, se houver > equipamento > pontos de calibracao), usadas na gestao, onde
 // ficam dentro de cada cliente, e no portal, onde o cliente ve so os dele.
 
 export type Situacao = "EXPIRED" | "DUE_SOON" | "VALID" | "IN_MAINTENANCE" | "SEM_DATA";
@@ -87,6 +87,63 @@ export function useAbertos(chave: string) {
   return { abertos, alternar, abrir };
 }
 
+export interface NoDaArvore {
+  ativo: AtivoDaArvore;
+  /** Equipamentos que ficam dentro deste. */
+  filhos: NoDaArvore[];
+}
+
+/** Lista solta -> arvore. Quem aponta para um ativo que nao veio na lista fica na raiz: um
+ * ativo nunca some da tela por causa de quem esta acima dele. */
+export function montarArvore(ativos: AtivoDaArvore[]): NoDaArvore[] {
+  const nos = new Map(ativos.map((ativo) => [ativo.id, { ativo, filhos: [] as NoDaArvore[] }]));
+  const raiz: NoDaArvore[] = [];
+  for (const no of nos.values()) {
+    const pai = no.ativo.parentId ? nos.get(no.ativo.parentId) : undefined;
+    (pai ? pai.filhos : raiz).push(no);
+  }
+  return raiz;
+}
+
+/** Os ativos destes nos e de tudo o que ha dentro deles. */
+export function todosOsAtivos(nos: NoDaArvore[]): AtivoDaArvore[] {
+  return nos.flatMap((no) => [no.ativo, ...todosOsAtivos(no.filhos)]);
+}
+
+/** So' agrupa: tem equipamentos dentro e nao e' calibrado (nem pontos, nem data propria). */
+function soAgrupa(no: NoDaArvore): boolean {
+  return no.filhos.length > 0 && no.ativo.instrumentCalibrationPoints.length === 0 && !no.ativo.nextDueDate;
+}
+
+/** Quantos equipamentos ha, sem contar maquinas que so agrupam outros. */
+export function contarEquipamentos(nos: NoDaArvore[]): number {
+  return nos.reduce((n, no) => n + (soAgrupa(no) ? 0 : 1) + contarEquipamentos(no.filhos), 0);
+}
+
+/** Busca e situacao aplicadas a arvore. Uma maquina continua a vista para mostrar onde esta o
+ * equipamento achado; e buscar pelo nome dela traz tudo o que tem dentro. */
+export function filtrarArvore(nos: NoDaArvore[], busca: string, situacao: Situacao | ""): NoDaArvore[] {
+  return nos.flatMap((no) => {
+    const buscaDosFilhos = busca.trim() !== "" && ativoCorresponde(no.ativo, busca, "") ? "" : busca;
+    const filhos = filtrarArvore(no.filhos, buscaDosFilhos, situacao);
+    const eleMesmo = ativoCorresponde(no.ativo, busca, situacao) && !(situacao !== "" && soAgrupa(no));
+    return eleMesmo || filhos.length > 0 ? [{ ativo: no.ativo, filhos }] : [];
+  });
+}
+
+/** "1 vencido", "2 a vencer": o que pede atencao entre estes ativos. */
+export function ResumoDeVencimentos({ ativos }: { ativos: AtivoDaArvore[] }) {
+  const situacoes = ativos.map(situacaoDoAtivo);
+  const vencidos = situacoes.filter((s) => s === "EXPIRED").length;
+  const aVencer = situacoes.filter((s) => s === "DUE_SOON").length;
+  return (
+    <>
+      {vencidos > 0 && <StatusBadge status="EXPIRED" label={`${vencidos} ${vencidos === 1 ? "vencido" : "vencidos"}`} />}
+      {aVencer > 0 && <StatusBadge status="DUE_SOON" label={`${aVencer} a vencer`} />}
+    </>
+  );
+}
+
 /** O ativo entra no resultado se ele, ou algum ponto dele, bater com a busca e a situacao. */
 export function ativoCorresponde(a: AtivoDaArvore, busca: string, situacao: Situacao | ""): boolean {
   const termo = semAcento(busca.trim());
@@ -145,26 +202,35 @@ export function FiltrosDaArvore({
   );
 }
 
-/** Um equipamento e, aberto, os pontos de calibracao dele. */
+/** Um ativo e, aberto, os equipamentos que ficam dentro dele e os pontos de calibracao. */
 export function LinhaDoAtivo({
-  ativo,
+  no,
   base,
-  aberto,
-  podeFechar,
+  abertos,
+  tudoAberto,
   podeEditar,
   podeCalibrar = false,
   onAlternar,
+  onNovoDentro,
 }: {
-  ativo: AtivoDaArvore;
+  no: NoDaArvore;
   /** Onde fica a ficha do ativo: na gestao ou no portal do cliente. */
   base: "/gestao/instrumentos" | "/portal/instrumentos";
-  aberto: boolean;
-  podeFechar: boolean;
+  abertos: Set<string>;
+  /** Buscando, tudo aparece aberto e nao fecha. */
+  tudoAberto: boolean;
   podeEditar: boolean;
   /** So a equipe da OptiProcess abre uma calibracao. */
   podeCalibrar?: boolean;
-  onAlternar: () => void;
+  onAlternar: (id: string) => void;
+  /** Cadastrar um equipamento ja dentro deste. */
+  onNovoDentro: (ativo: AtivoDaArvore) => void;
 }) {
+  const { ativo, filhos } = no;
+  const agrupa = soAgrupa(no);
+  const aberto = tudoAberto || abertos.has(ativo.id);
+  const nome = ativo.description || ativo.tag || ativo.type;
+  const dentro = contarEquipamentos(filhos);
   const pontos = ativo.instrumentCalibrationPoints;
   const situacao = situacaoDoAtivo(ativo);
   const proxima = proximaDoAtivo(ativo);
@@ -178,14 +244,16 @@ export function LinhaDoAtivo({
           type="button"
           className="rounded p-1.5 text-graphite-400 hover:bg-gray-100 hover:text-navy-700 disabled:hover:bg-transparent"
           aria-expanded={aberto}
-          aria-label={`${aberto ? "Fechar" : "Abrir"} pontos de ${ativo.description || ativo.tag || ativo.type}`}
-          disabled={!podeFechar}
-          onClick={onAlternar}
+          aria-label={`${aberto ? "Fechar" : "Abrir"} ${nome}`}
+          disabled={tudoAberto}
+          onClick={() => onAlternar(ativo.id)}
         >
           {aberto ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
         {ativo.photoUrl ? (
           <img src={ativo.photoUrl} alt="" className="h-9 w-9 shrink-0 rounded-md border border-gray-200 object-cover" />
+        ) : filhos.length > 0 ? (
+          <Factory className="h-5 w-5 shrink-0 text-navy-500" />
         ) : (
           <Gauge className="h-5 w-5 shrink-0 text-navy-500" />
         )}
@@ -195,10 +263,17 @@ export function LinhaDoAtivo({
         </Link>
         <span className="ml-9 flex flex-wrap items-center gap-x-3 gap-y-1 sm:ml-0">
           <span className="text-xs text-graphite-500">
-            {pontos.length === 0 ? "Sem pontos" : `${pontos.length} ${pontos.length === 1 ? "ponto" : "pontos"}`}
-            {proxima && ` · Próxima: ${formatDate(proxima)}`}
+            {[
+              dentro > 0 ? `${dentro} ${dentro === 1 ? "equipamento" : "equipamentos"}` : null,
+              agrupa ? null : pontos.length === 0 ? "Sem pontos" : `${pontos.length} ${pontos.length === 1 ? "ponto" : "pontos"}`,
+              proxima ? `Próxima: ${formatDate(proxima)}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
-          <Selo situacao={situacao} />
+          {/* Fechada, a maquina avisa o que ha de vencido dentro dela. */}
+          <ResumoDeVencimentos ativos={todosOsAtivos(filhos)} />
+          {(!agrupa || ativo.status === "IN_MAINTENANCE") && <Selo situacao={situacao} />}
           {podeCalibrar && pontos.length > 0 && (situacao === "EXPIRED" || situacao === "DUE_SOON") && (
             <Link
               to={`/gestao/calibracoes/novo?clientId=${ativo.clientId}&instrumentId=${ativo.id}`}
@@ -211,8 +286,25 @@ export function LinhaDoAtivo({
       </div>
 
       {aberto && (
-        <div className="mb-2 ml-4 border-l border-gray-200 pl-3 sm:ml-6 sm:pl-4">
-          {pontos.length === 0 ? (
+        <div className="mb-2 ml-3 border-l border-gray-200 pl-2 sm:ml-6 sm:pl-4">
+          {filhos.length > 0 && (
+            <ul>
+              {filhos.map((filho) => (
+                <LinhaDoAtivo
+                  key={filho.ativo.id}
+                  no={filho}
+                  base={base}
+                  abertos={abertos}
+                  tudoAberto={tudoAberto}
+                  podeEditar={podeEditar}
+                  podeCalibrar={podeCalibrar}
+                  onAlternar={onAlternar}
+                  onNovoDentro={onNovoDentro}
+                />
+              ))}
+            </ul>
+          )}
+          {agrupa ? null : pontos.length === 0 ? (
             <p className="py-2 text-sm text-graphite-500">
               Nenhum ponto de calibração cadastrado.{" "}
               {podeEditar && (
@@ -232,6 +324,13 @@ export function LinhaDoAtivo({
                 {podeEditar ? "Incluir ou editar pontos" : "Ver pontos na ficha"}
               </Link>
             </>
+          )}
+          {/* So' em quem ja e' maquina ou ainda esta vazio: num instrumento com pontos seria
+              um botao a mais em cada linha. Ali, usa-se o campo "Fica dentro de". */}
+          {podeEditar && (filhos.length > 0 || pontos.length === 0) && (
+            <button type="button" className="btn-ghost btn-sm -ml-2 max-w-full text-left" onClick={() => onNovoDentro(ativo)}>
+              <Plus className="h-4 w-4 shrink-0" /> <span className="truncate">Novo equipamento em {nome}</span>
+            </button>
           )}
         </div>
       )}

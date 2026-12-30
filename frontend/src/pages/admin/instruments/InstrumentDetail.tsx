@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2, Plus, BadgeCheck } from "lucide-react";
 import { deleteInstrument, getInstrument } from "../../../api/instruments";
+import { HierarquiaDoAtivo } from "../../../components/HierarquiaDoAtivo";
 import { listServiceOrders } from "../../../api/serviceOrders";
 import { listAuditLogs } from "../../../api/audit";
 import { PageHeader } from "../../../components/PageHeader";
@@ -63,6 +64,7 @@ export default function InstrumentDetail() {
     try {
       await deleteInstrument(id);
       notify("success", "Ativo removido.");
+      queryClient.invalidateQueries({ queryKey: ["instruments"] });
       navigate("/gestao/instrumentos");
     } catch (error) {
       notify("error", getApiErrorMessage(error));
@@ -132,7 +134,7 @@ export default function InstrumentDetail() {
         <div className="space-y-4">
           {/* Sem nenhum ponto cadastrado, nao da' pra calibrar este ativo - o aviso fica
               logo na visao geral, nao escondido dentro da aba, senao ninguem acha. */}
-          {canManage && (!instrument.instrumentCalibrationPoints || instrument.instrumentCalibrationPoints.length === 0) && (
+          {canManage && !instrument.children?.length && (!instrument.instrumentCalibrationPoints || instrument.instrumentCalibrationPoints.length === 0) && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-safety-yellow/40 bg-safety-yellow/10 px-4 py-3">
               <p className="text-sm text-graphite-700">
                 Este ativo ainda nao tem pontos de calibracao cadastrados - sem isso, nao e' possivel calibrar.
@@ -142,6 +144,8 @@ export default function InstrumentDetail() {
               </button>
             </div>
           )}
+
+          <HierarquiaDoAtivo instrument={instrument} base="/gestao/instrumentos" />
 
           <div className="card p-5">
             <dl className="grid gap-4 sm:grid-cols-3">
@@ -263,7 +267,9 @@ export default function InstrumentDetail() {
       <ConfirmDialog
         open={confirmDelete}
         title="Remover ativo"
-        description="Tem certeza que deseja remover este ativo? O historico de calibracoes sera preservado."
+        description={`Tem certeza que deseja remover este ativo? O historico de calibracoes sera preservado.${
+          instrument.children?.length ? " Os equipamentos dentro dele continuam na lista, um nivel acima." : ""
+        }`}
         confirmLabel="Remover"
         danger
         loading={deleting}

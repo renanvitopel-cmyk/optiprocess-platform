@@ -97,7 +97,7 @@ export const listInstruments = asyncHandler(async (req: Request, res: Response) 
 });
 
 /**
- * Arvore da tela Ativos: cliente > ativo > pontos de calibracao, tudo de uma vez.
+ * Arvore da tela Ativos: cliente > ativo (dentro de outro ou nao) > pontos, tudo de uma vez.
  *
  * Vem sem paginacao de proposito: a tela separa por cliente, e uma pagina cortaria a arvore
  * de um cliente no meio. Por isso so os campos que a arvore mostra; a ficha completa
@@ -106,11 +106,17 @@ export const listInstruments = asyncHandler(async (req: Request, res: Response) 
 export const listInstrumentTree = asyncHandler(async (req: Request, res: Response) => {
   await assertServiceAccess(req, ["CALIBRATION"]);
   const instruments = await prisma.instrument.findMany({
-    where: { deletedAt: null, calibratable: true, ...clientScopeFilter(req) },
+    where: {
+      deletedAt: null,
+      // A maquina pode nao ser calibravel; entra se tiver dentro dela algo que e'.
+      OR: [{ calibratable: true }, { children: { some: { deletedAt: null, calibratable: true } } }],
+      ...clientScopeFilter(req),
+    },
     orderBy: [{ tag: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,
       clientId: true,
+      parentId: true,
       type: true,
       tag: true,
       description: true,
@@ -159,6 +165,8 @@ export const getInstrument = asyncHandler(async (req: Request, res: Response) =>
     where: { id: req.params.id, deletedAt: null, ...clientScopeFilter(req) },
     include: {
       client: { select: { id: true, companyName: true, tradeName: true } },
+      parent: { select: { id: true, tag: true, description: true } },
+      children: { where: { deletedAt: null }, orderBy: { tag: "asc" }, select: { id: true, tag: true, description: true } },
       calibrations: {
         where: { deletedAt: null },
         orderBy: { calibrationDate: "desc" },
@@ -194,6 +202,8 @@ const instrumentSchema = z.object({
   // ficha do ativo. Sem valor aqui, createInstrument grava "A definir" (placeholder que a
   // ficha do ativo reconhece para pedir para completar o cadastro).
   type: z.string().min(2, "Informe o tipo do instrumento.").optional(),
+  // Maquina ou linha em que o ativo fica (opcional).
+  parentId: uuidOpcional,
   // TAG e o codigo que identifica o ativo (cadastrado pelo cliente ou pela OptiProcess) -
   // e' o que agrupa, na ficha do ativo, todas as calibracoes e ordens de servico dele.
   tag: z.string().min(1, "Informe o TAG do ativo."),
@@ -235,6 +245,22 @@ async function assertTagAvailable(clientId: string, tag: string, excludeId?: str
   if (conflict) throw new ValidationError(`Ja existe um ativo com o TAG "${tag}" cadastrado para este cliente.`);
 }
 
+/** O ativo so' pode ficar dentro de outro da mesma empresa, e nunca dentro dele mesmo ou de
+ * algo que ja esta dentro dele (a arvore viraria um circulo e os dois sumiriam da tela). */
+async function assertValidParent(clientId: string, parentId: string, instrumentId?: string): Promise<void> {
+  const daEmpresa = await prisma.instrument.findMany({
+    where: { clientId, deletedAt: null },
+    select: { id: true, parentId: true },
+  });
+  const paiDe = new Map(daEmpresa.map((i) => [i.id, i.parentId]));
+  if (!paiDe.has(parentId)) throw new ValidationError("Escolha uma maquina ou linha cadastrada para esta mesma empresa.");
+  const vistos = new Set<string>();
+  for (let atual: string | null | undefined = parentId; atual && !vistos.has(atual); atual = paiDe.get(atual)) {
+    if (atual === instrumentId) throw new ValidationError("Um ativo nao pode ficar dentro dele mesmo nem de algo que esta dentro dele.");
+    vistos.add(atual);
+  }
+}
+
 export const createInstrument = asyncHandler(async (req: Request, res: Response) => {
   await assertServiceAccess(req, ["CALIBRATION"]);
   const data = instrumentSchema.parse(req.body);
@@ -249,6 +275,7 @@ export const createInstrument = asyncHandler(async (req: Request, res: Response)
   const clientId = data.clientId;
   await assertInstrumentLimitNotExceeded(clientId);
   await assertTagAvailable(clientId, data.tag);
+  if (data.parentId) await assertValidParent(clientId, data.parentId);
   const nextDueDate = data.lastCalibrationDate && data.calibrationFrequencyMonths
     ? computeNextDueDate(data.lastCalibrationDate, data.calibrationFrequencyMonths)
     : null;
@@ -289,6 +316,11 @@ export const updateInstrument = asyncHandler(async (req: Request, res: Response)
     await assertTagAvailable(data.clientId ?? existing.clientId, data.tag, existing.id);
   }
 
+  // Trocou de empresa: sai da maquina antiga, e o que estava dentro dele fica na empresa antiga.
+  const trocouDeEmpresa = !!data.clientId && data.clientId !== existing.clientId;
+  if (trocouDeEmpresa && data.parentId === undefined) data.parentId = null;
+  if (data.parentId) await assertValidParent(data.clientId ?? existing.clientId, data.parentId, existing.id);
+
   const lastCalibrationDate = data.lastCalibrationDate ?? existing.lastCalibrationDate;
   const frequency = data.calibrationFrequencyMonths ?? existing.calibrationFrequencyMonths;
   const nextDueDate =
@@ -298,6 +330,7 @@ export const updateInstrument = asyncHandler(async (req: Request, res: Response)
     where: { id: req.params.id },
     data: { ...data, nextDueDate },
   });
+  if (trocouDeEmpresa) await soltarFilhos(existing);
 
   await writeAuditLog({
     userId: req.user?.sub,
@@ -310,6 +343,11 @@ export const updateInstrument = asyncHandler(async (req: Request, res: Response)
   res.json(instrument);
 });
 
+/** O que estava dentro do ativo sobe um nivel: vai para a maquina dele, ou direto na empresa. */
+async function soltarFilhos(instrument: { id: string; parentId: string | null }): Promise<void> {
+  await prisma.instrument.updateMany({ where: { parentId: instrument.id }, data: { parentId: instrument.parentId } });
+}
+
 /**
  * O que some junto ao remover o ativo - usado na confirmacao da tela.
  *
@@ -319,7 +357,9 @@ export const updateInstrument = asyncHandler(async (req: Request, res: Response)
  */
 async function impactoDaRemocao(instrumentId: string) {
   const calibracoes = await prisma.calibration.count({ where: { instrumentId, deletedAt: null } });
-  return { calibracoes };
+  // Nao somem: sobem um nivel. A tela avisa mesmo assim.
+  const dentro = await prisma.instrument.count({ where: { parentId: instrumentId, deletedAt: null } });
+  return { calibracoes, dentro };
 }
 
 export const getInstrumentRemovalImpact = asyncHandler(async (req: Request, res: Response) => {
@@ -338,6 +378,7 @@ export const deleteInstrument = asyncHandler(async (req: Request, res: Response)
   if (!existing) throw new NotFoundError("Instrumento");
 
   await prisma.instrument.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
+  await soltarFilhos(existing);
 
   await writeAuditLog({
     userId: req.user?.sub,

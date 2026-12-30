@@ -15,6 +15,7 @@ import { PortalInstrumentFormModal } from "./PortalInstrumentFormModal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { InstrumentAttachments } from "../../components/InstrumentAttachments";
 import { InstrumentCalibrationPoints } from "../../components/InstrumentCalibrationPoints";
+import { HierarquiaDoAtivo } from "../../components/HierarquiaDoAtivo";
 import { AssetPhoto } from "../../components/AssetPhoto";
 import { useToast } from "../../components/Toast";
 import { getApiErrorMessage } from "../../api/client";
@@ -29,7 +30,13 @@ function descricaoDaRemocao(tag: string | null, impacto?: ImpactoDaRemocao): str
   const nome = tag ? `O ativo ${tag}` : "O ativo";
   const base = `${nome} sai das listas. Nada e' apagado: o historico continua guardado.`;
   if (!impacto) return base;
-  return impacto.calibracoes > 0 ? `${base} Estao ligadas a ele: ${impacto.calibracoes} calibracao(oes).` : base;
+  return [
+    base,
+    impacto.calibracoes > 0 ? `Estao ligadas a ele: ${impacto.calibracoes} calibracao(oes).` : null,
+    impacto.dentro > 0 ? `O que esta dentro dele (${impacto.dentro}) continua na lista, um nivel acima.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export default function PortalInstrumentDetail() {
@@ -62,7 +69,7 @@ export default function PortalInstrumentDetail() {
     try {
       await deleteInstrument(id);
       notify("success", "Ativo removido.");
-      queryClient.invalidateQueries({ queryKey: ["portal-instruments"] });
+      queryClient.invalidateQueries({ queryKey: ["instruments"] });
       navigate("/portal/instrumentos");
     } catch (error) {
       notify("error", getApiErrorMessage(error));
@@ -126,7 +133,7 @@ export default function PortalInstrumentDetail() {
 
       {tab === "overview" && (
         <div className="space-y-4">
-          {(!instrument.instrumentCalibrationPoints || instrument.instrumentCalibrationPoints.length === 0) && (
+          {!instrument.children?.length && (!instrument.instrumentCalibrationPoints || instrument.instrumentCalibrationPoints.length === 0) && (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-safety-yellow/40 bg-safety-yellow/10 px-4 py-3">
               <p className="text-sm text-graphite-700">
                 Este ativo ainda nao tem pontos de calibracao cadastrados - sem isso, nao e' possivel calibrar.
@@ -136,6 +143,7 @@ export default function PortalInstrumentDetail() {
               </button>
             </div>
           )}
+          <HierarquiaDoAtivo instrument={instrument} base="/portal/instrumentos" />
           <div className="card p-5">
             <dl className="grid gap-4 sm:grid-cols-3">
               <Info label="Fabricante" value={instrument.manufacturer ?? "-"} />
@@ -212,7 +220,7 @@ export default function PortalInstrumentDetail() {
         onSaved={() => {
           setEditOpen(false);
           queryClient.invalidateQueries({ queryKey: ["portal-instrument", id] });
-          queryClient.invalidateQueries({ queryKey: ["portal-instruments"] });
+          queryClient.invalidateQueries({ queryKey: ["instruments"] });
         }}
       />
     </div>

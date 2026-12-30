@@ -8,6 +8,7 @@ import { Modal } from "../../../components/Modal";
 import { TextInput, SelectInput, CheckboxInput } from "../../../components/form/Field";
 import { parseDecimal } from "../../../components/form/UncertaintyFields";
 import { ClientPicker } from "../../../components/ClientPicker";
+import { DentroDeInput } from "../../../components/DentroDeInput";
 import { AssetTypeInput } from "../../../components/AssetTypeInput";
 import { createInstrument, updateInstrument, uploadInstrumentPhoto, deleteInstrumentPhoto } from "../../../api/instruments";
 import type { Instrument } from "../../../api/types";
@@ -27,6 +28,7 @@ function decimalParaTexto(v: number | null | undefined): string {
 
 const schema = z.object({
   clientId: z.string().uuid("Selecione o cliente."),
+  parentId: z.string().optional(),
   tag: z.string().min(1, "Informe o TAG do ativo."),
   description: z.string().min(2, "Informe a descricao do ativo."),
   // O cadastro inicial nao pergunta o tipo - ele entra depois, na ficha do ativo.
@@ -61,11 +63,13 @@ interface Props {
   onSaved: (instrument: Instrument) => void;
   instrument?: Instrument;
   initialClientId?: string;
+  /** Novo ativo ja dentro desta maquina. */
+  initialParentId?: string;
 }
 
-export function InstrumentFormModal({ open, onClose, onSaved, instrument, initialClientId }: Props) {
+export function InstrumentFormModal({ open, onClose, onSaved, instrument, initialClientId, initialParentId }: Props) {
   const { notify } = useToast();
-  const { register, handleSubmit, reset, watch, formState: { errors, isSubmitting } } = useForm<FormValues>({
+  const { register, handleSubmit, reset, setValue, watch, formState: { errors, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
   });
   const { user } = useAuth();
@@ -89,6 +93,7 @@ export function InstrumentFormModal({ open, onClose, onSaved, instrument, initia
         instrument
           ? {
               clientId: instrument.clientId,
+              parentId: instrument.parentId ?? "",
               tag: instrument.tag ?? "",
               description: instrument.description ?? "",
               type: instrument.type,
@@ -112,18 +117,20 @@ export function InstrumentFormModal({ open, onClose, onSaved, instrument, initia
             }
           : {
               clientId: initialClientId ?? "",
+              parentId: initialParentId ?? "",
               tag: "",
               // Desmarcado, o ativo recem-cadastrado nao apareceria na arvore de Ativos.
               calibratable: true,
             },
       );
     }
-  }, [open, instrument, initialClientId, reset]);
+  }, [open, instrument, initialClientId, initialParentId, reset]);
 
   async function onSubmit(values: FormValues) {
     try {
       const payload = {
         ...values,
+        parentId: values.parentId || null,
         description: values.description || null,
         manufacturer: values.manufacturer || null,
         model: values.model || null,
@@ -158,7 +165,15 @@ export function InstrumentFormModal({ open, onClose, onSaved, instrument, initia
       </>
     }>
       <form id="instrument-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-        <ClientPicker required error={errors.clientId?.message} {...register("clientId")} />
+        <ClientPicker required error={errors.clientId?.message} {...register("clientId", { onChange: () => setValue("parentId", "") })} />
+        {watch("clientId") && (
+          <DentroDeInput
+            clientId={watch("clientId")}
+            ativoId={instrument?.id}
+            atual={instrument?.clientId === watch("clientId") ? instrument?.parent : null}
+            {...register("parentId")}
+          />
+        )}
 
         {/* O essencial: como este ativo se chama. */}
         <div className="grid gap-4 sm:grid-cols-2">

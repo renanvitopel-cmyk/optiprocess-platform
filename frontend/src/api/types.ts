@@ -160,9 +160,20 @@ export interface ServiceOrder {
 
 export type InstrumentStatus = "VALID" | "DUE_SOON" | "EXPIRED" | "IN_MAINTENANCE";
 
+/** Outro ativo, so o que a tela precisa para nomear e abrir. */
+export interface AtivoRef {
+  id: string;
+  tag: string | null;
+  description: string | null;
+}
+
 export interface Instrument {
   id: string;
   clientId: string;
+  /** Maquina ou linha de que o ativo faz parte (vazio = direto na empresa). */
+  parentId?: string | null;
+  parent?: AtivoRef | null;
+  children?: AtivoRef[];
   client?: ClientRef;
   /** Rotulo curto mostrado ao lado do TAG. */
   type: string;

@@ -4,7 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Tags } from "lucide-react";
 import { listInstrumentTree } from "../../api/instruments";
 import { getApiErrorMessage } from "../../api/client";
-import { ativoCorresponde, FiltrosDaArvore, LinhaDoAtivo, useAbertos, type Situacao } from "../../components/ArvoreDeAtivos";
+import {
+  filtrarArvore,
+  FiltrosDaArvore,
+  LinhaDoAtivo,
+  montarArvore,
+  useAbertos,
+  type Situacao,
+} from "../../components/ArvoreDeAtivos";
 import { PageHeader } from "../../components/PageHeader";
 import { EmptyState, ErrorState } from "../../components/EmptyState";
 import { InlineSpinner } from "../../components/Spinner";
@@ -17,16 +24,17 @@ export default function PortalInstruments() {
   const queryClient = useQueryClient();
   const [busca, setBusca] = useState("");
   const [situacao, setSituacao] = useState<Situacao | "">("");
-  const [createOpen, setCreateOpen] = useState(false);
-  const { abertos, alternar } = useAbertos("optiprocess:portal-ativos-abertos");
+  // null = janela fechada; com parentId, o novo ativo ja nasce dentro daquela maquina.
+  const [novoAtivoEm, setNovoAtivoEm] = useState<{ parentId?: string } | null>(null);
+  const { abertos, alternar, abrir } = useAbertos("optiprocess:portal-ativos-abertos");
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["portal-instruments", "arvore"],
+    queryKey: ["instruments", "arvore"],
     queryFn: listInstrumentTree,
   });
 
   const filtrando = busca.trim() !== "" || situacao !== "";
-  const ativos = (data ?? []).filter((a) => ativoCorresponde(a, busca, situacao));
+  const arvore = filtrarArvore(montarArvore(data ?? []), busca, situacao);
 
   return (
     <div>
@@ -38,7 +46,7 @@ export default function PortalInstruments() {
             <button className="btn-outline" onClick={() => navigate("/portal/instrumentos/cadastros")}>
               <Tags className="h-4 w-4" /> Cadastros técnicos
             </button>
-            <button className="btn-primary" onClick={() => setCreateOpen(true)}>
+            <button className="btn-primary" onClick={() => setNovoAtivoEm({})}>
               <Plus className="h-4 w-4" /> Novo ativo
             </button>
           </>
@@ -57,33 +65,36 @@ export default function PortalInstruments() {
         <InlineSpinner label="Carregando ativos..." />
       ) : error ? (
         <ErrorState message={getApiErrorMessage(error)} onRetry={() => refetch()} />
-      ) : ativos.length === 0 ? (
+      ) : arvore.length === 0 ? (
         <EmptyState
           title={filtrando ? "Nenhum ativo encontrado" : "Nenhum ativo cadastrado"}
           description={filtrando ? "Mude a busca ou a situação escolhida." : "Cadastre o primeiro equipamento em Novo ativo."}
         />
       ) : (
         <ul className="card px-2 py-1 sm:px-4">
-          {ativos.map((ativo) => (
+          {arvore.map((no) => (
             <LinhaDoAtivo
-              key={ativo.id}
-              ativo={ativo}
+              key={no.ativo.id}
+              no={no}
               base="/portal/instrumentos"
-              aberto={filtrando || abertos.has(ativo.id)}
-              podeFechar={!filtrando}
+              abertos={abertos}
+              tudoAberto={filtrando}
               podeEditar
-              onAlternar={() => alternar(ativo.id)}
+              onAlternar={alternar}
+              onNovoDentro={(ativo) => setNovoAtivoEm({ parentId: ativo.id })}
             />
           ))}
         </ul>
       )}
 
       <PortalInstrumentFormModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        open={novoAtivoEm !== null}
+        initialParentId={novoAtivoEm?.parentId}
+        onClose={() => setNovoAtivoEm(null)}
         onSaved={(instrument) => {
-          setCreateOpen(false);
-          queryClient.invalidateQueries({ queryKey: ["portal-instruments"] });
+          setNovoAtivoEm(null);
+          if (instrument.parentId) abrir(instrument.parentId);
+          queryClient.invalidateQueries({ queryKey: ["instruments"] });
           navigate(`/portal/instrumentos/${instrument.id}`);
         }}
       />

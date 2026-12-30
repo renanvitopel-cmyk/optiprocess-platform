@@ -2,19 +2,22 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, ChevronDown, ChevronRight, Plus, Tags, X } from "lucide-react";
-import { listInstrumentTree, type AtivoDaArvore } from "../../../api/instruments";
+import { listInstrumentTree } from "../../../api/instruments";
 import { getApiErrorMessage } from "../../../api/client";
 import {
-  ativoCorresponde,
+  contarEquipamentos,
+  filtrarArvore,
   FiltrosDaArvore,
   LinhaDoAtivo,
+  montarArvore,
+  ResumoDeVencimentos,
   semAcento,
-  situacaoDoAtivo,
+  todosOsAtivos,
   useAbertos,
+  type NoDaArvore,
   type Situacao,
 } from "../../../components/ArvoreDeAtivos";
 import { PageHeader } from "../../../components/PageHeader";
-import { StatusBadge } from "../../../components/StatusBadge";
 import { EmptyState, ErrorState } from "../../../components/EmptyState";
 import { InlineSpinner } from "../../../components/Spinner";
 import { clientDisplayName } from "../../../lib/format";
@@ -24,7 +27,7 @@ import { useAuth } from "../../../auth/AuthContext";
 interface GrupoDoCliente {
   id: string;
   nome: string;
-  ativos: AtivoDaArvore[];
+  arvore: NoDaArvore[];
 }
 
 export default function InstrumentsList() {
@@ -40,8 +43,8 @@ export default function InstrumentsList() {
   const [busca, setBusca] = useState("");
   const [situacao, setSituacao] = useState<Situacao | "">("");
   const { abertos, alternar, abrir } = useAbertos("optiprocess:ativos-abertos");
-  // null = janela fechada; "" = novo ativo sem cliente escolhido.
-  const [novoAtivoPara, setNovoAtivoPara] = useState<string | null>(null);
+  // null = janela fechada; clientId vazio = novo ativo sem cliente escolhido.
+  const [novoAtivoEm, setNovoAtivoEm] = useState<{ clientId: string; parentId?: string } | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["instruments", "arvore"],
@@ -49,13 +52,15 @@ export default function InstrumentsList() {
   });
 
   const clientes = useMemo<GrupoDoCliente[]>(() => {
-    const porId = new Map<string, GrupoDoCliente>();
+    const porCliente = new Map<string, NonNullable<typeof data>>();
     for (const ativo of data ?? []) {
-      const grupo = porId.get(ativo.clientId) ?? { id: ativo.clientId, nome: clientDisplayName(ativo.client), ativos: [] };
-      grupo.ativos.push(ativo);
-      porId.set(ativo.clientId, grupo);
+      porCliente.set(ativo.clientId, [...(porCliente.get(ativo.clientId) ?? []), ativo]);
     }
-    return [...porId.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    return [...porCliente].map(([id, ativos]) => ({
+      id,
+      nome: clientDisplayName(ativos[0].client),
+      arvore: montarArvore(ativos),
+    })).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   }, [data]);
 
   const filtrando = busca.trim() !== "" || situacao !== "";
@@ -67,10 +72,9 @@ export default function InstrumentsList() {
       .map((c) => {
         const clienteBate = termo !== "" && semAcento(c.nome).includes(termo);
         // Buscar pelo nome do cliente traz todos os ativos dele.
-        const ativos = c.ativos.filter((a) => ativoCorresponde(a, clienteBate ? "" : busca, situacao));
-        return { ...c, ativos };
+        return { ...c, arvore: filtrarArvore(c.arvore, clienteBate ? "" : busca, situacao) };
       })
-      .filter((c) => c.ativos.length > 0);
+      .filter((c) => c.arvore.length > 0);
   }, [clientes, clienteDoLink, busca, situacao]);
 
   const nomeDoLink = clienteDoLink ? clientes.find((c) => c.id === clienteDoLink)?.nome : undefined;
@@ -86,7 +90,7 @@ export default function InstrumentsList() {
               <Tags className="h-4 w-4" /> Cadastros técnicos
             </button>
             {canManage && (
-              <button className="btn-primary" onClick={() => setNovoAtivoPara(clienteDoLink ?? "")}>
+              <button className="btn-primary" onClick={() => setNovoAtivoEm({ clientId: clienteDoLink ?? "" })}>
                 <Plus className="h-4 w-4" /> Novo ativo
               </button>
             )}
@@ -136,23 +140,25 @@ export default function InstrumentsList() {
               // Buscando ou vindo da ficha do cliente, o resultado ja aparece aberto.
               aberto={filtrando || cliente.id === clienteDoLink || abertos.has(cliente.id)}
               podeFechar={!filtrando && cliente.id !== clienteDoLink}
-              ativosAbertos={abertos}
-              pontosSempreAbertos={filtrando}
+              abertos={abertos}
+              tudoAberto={filtrando}
               canManage={canManage}
               onAlternar={alternar}
-              onNovoAtivo={() => setNovoAtivoPara(cliente.id)}
+              onNovoAtivo={(parentId) => setNovoAtivoEm({ clientId: cliente.id, parentId })}
             />
           ))}
         </div>
       )}
 
       <InstrumentFormModal
-        open={novoAtivoPara !== null}
-        initialClientId={novoAtivoPara || undefined}
-        onClose={() => setNovoAtivoPara(null)}
+        open={novoAtivoEm !== null}
+        initialClientId={novoAtivoEm?.clientId || undefined}
+        initialParentId={novoAtivoEm?.parentId}
+        onClose={() => setNovoAtivoEm(null)}
         onSaved={(instrument) => {
-          setNovoAtivoPara(null);
+          setNovoAtivoEm(null);
           abrir(instrument.clientId);
+          if (instrument.parentId) abrir(instrument.parentId);
           queryClient.invalidateQueries({ queryKey: ["instruments"] });
           navigate(`/gestao/instrumentos/${instrument.id}`);
         }}
@@ -165,8 +171,8 @@ function ArvoreDoCliente({
   cliente,
   aberto,
   podeFechar,
-  ativosAbertos,
-  pontosSempreAbertos,
+  abertos,
+  tudoAberto,
   canManage,
   onAlternar,
   onNovoAtivo,
@@ -174,16 +180,15 @@ function ArvoreDoCliente({
   cliente: GrupoDoCliente;
   aberto: boolean;
   podeFechar: boolean;
-  ativosAbertos: Set<string>;
-  pontosSempreAbertos: boolean;
+  abertos: Set<string>;
+  tudoAberto: boolean;
   canManage: boolean;
   onAlternar: (chave: string) => void;
-  onNovoAtivo: () => void;
+  onNovoAtivo: (parentId?: string) => void;
 }) {
-  const situacoes = cliente.ativos.map(situacaoDoAtivo);
-  const vencidos = situacoes.filter((s) => s === "EXPIRED").length;
-  const aVencer = situacoes.filter((s) => s === "DUE_SOON").length;
-  const pontos = cliente.ativos.reduce((n, a) => n + a.instrumentCalibrationPoints.length, 0);
+  const ativos = todosOsAtivos(cliente.arvore);
+  const equipamentos = contarEquipamentos(cliente.arvore);
+  const pontos = ativos.reduce((n, a) => n + a.instrumentCalibrationPoints.length, 0);
 
   return (
     <section className="card overflow-hidden">
@@ -201,13 +206,12 @@ function ArvoreDoCliente({
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold text-navy-900">{cliente.nome}</span>
           <span className="block text-xs text-graphite-500">
-            {cliente.ativos.length} {cliente.ativos.length === 1 ? "equipamento" : "equipamentos"} · {pontos}{" "}
+            {equipamentos} {equipamentos === 1 ? "equipamento" : "equipamentos"} · {pontos}{" "}
             {pontos === 1 ? "ponto de calibração" : "pontos de calibração"}
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
-          {vencidos > 0 && <StatusBadge status="EXPIRED" label={`${vencidos} ${vencidos === 1 ? "vencido" : "vencidos"}`} />}
-          {aVencer > 0 && <StatusBadge status="DUE_SOON" label={`${aVencer} a vencer`} />}
+          <ResumoDeVencimentos ativos={ativos} />
         </span>
       </button>
 
@@ -215,21 +219,22 @@ function ArvoreDoCliente({
         <div className="border-t border-gray-100 px-3 pb-3 pt-1 sm:px-4">
           {/* A linha vertical liga cada equipamento ao cliente, e cada ponto ao equipamento. */}
           <ul className="ml-2 border-l border-gray-200 sm:ml-6">
-            {cliente.ativos.map((ativo) => (
+            {cliente.arvore.map((no) => (
               <LinhaDoAtivo
-                key={ativo.id}
-                ativo={ativo}
+                key={no.ativo.id}
+                no={no}
                 base="/gestao/instrumentos"
-                aberto={pontosSempreAbertos || ativosAbertos.has(ativo.id)}
-                podeFechar={!pontosSempreAbertos}
+                abertos={abertos}
+                tudoAberto={tudoAberto}
                 podeEditar={canManage}
                 podeCalibrar={canManage}
-                onAlternar={() => onAlternar(ativo.id)}
+                onAlternar={onAlternar}
+                onNovoDentro={(ativo) => onNovoAtivo(ativo.id)}
               />
             ))}
           </ul>
           {canManage && (
-            <button type="button" className="btn-ghost btn-sm ml-2 mt-1 sm:ml-6" onClick={onNovoAtivo}>
+            <button type="button" className="btn-ghost btn-sm ml-2 mt-1 sm:ml-6" onClick={() => onNovoAtivo()}>
               <Plus className="h-4 w-4" /> Novo ativo neste cliente
             </button>
           )}

@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Modal } from "../../components/Modal";
 import { TextInput, CheckboxInput } from "../../components/form/Field";
+import { DentroDeInput } from "../../components/DentroDeInput";
 import { AssetTypeInput } from "../../components/AssetTypeInput";
 import { createInstrument, updateInstrument } from "../../api/instruments";
 import type { Instrument } from "../../api/types";
@@ -11,6 +12,7 @@ import { useToast } from "../../components/Toast";
 import { getApiErrorMessage } from "../../api/client";
 
 const schema = z.object({
+  parentId: z.string().optional(),
   type: z.string().optional(),
   tag: z.string().min(1, "Informe o TAG do ativo."),
   description: z.string().min(2, "Informe a descricao do ativo."),
@@ -27,11 +29,13 @@ interface Props {
   onClose: () => void;
   onSaved: (instrument: Instrument) => void;
   instrument?: Instrument;
+  /** Novo ativo ja dentro desta maquina. */
+  initialParentId?: string;
 }
 
 /** Cadastro de ativo pelo proprio cliente no portal - sem escolha de empresa (o backend
  * sempre grava para a empresa do usuario logado) e so com os campos essenciais. */
-export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument }: Props) {
+export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument, initialParentId }: Props) {
   const { notify } = useToast();
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -42,6 +46,7 @@ export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument }
       reset(
         instrument
           ? {
+              parentId: instrument.parentId ?? "",
               type: instrument.type ?? "",
               tag: instrument.tag ?? "",
               description: instrument.description ?? "",
@@ -51,15 +56,16 @@ export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument }
               installationLocation: instrument.installationLocation ?? "",
               calibratable: instrument.calibratable,
             }
-          : { tag: "", calibratable: true },
+          : { parentId: initialParentId ?? "", tag: "", calibratable: true },
       );
     }
-  }, [open, instrument, reset]);
+  }, [open, instrument, initialParentId, reset]);
 
   async function onSubmit(values: FormValues) {
     try {
       const payload = {
         ...values,
+        parentId: values.parentId || null,
         description: values.description || null,
         manufacturer: values.manufacturer || null,
         model: values.model || null,
@@ -89,6 +95,7 @@ export function PortalInstrumentFormModal({ open, onClose, onSaved, instrument }
       }
     >
       <form id="portal-instrument-form" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+        <DentroDeInput ativoId={instrument?.id} atual={instrument?.parent} {...register("parentId")} />
         <div className="grid gap-4 sm:grid-cols-2">
           <TextInput
             label="TAG"

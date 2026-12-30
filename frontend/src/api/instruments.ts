@@ -22,6 +22,8 @@ export async function listInstruments(params: ListInstrumentsParams = {}): Promi
   return data;
 }
 
+export type { AtivoRef } from "./types";
+
 /** Ponto de calibracao como aparece na arvore de ativos (so o que a tela mostra). */
 export type PontoDaArvore = Pick<
   InstrumentCalibrationPoint,
@@ -32,6 +34,7 @@ export type AtivoDaArvore = Pick<
   Instrument,
   | "id"
   | "clientId"
+  | "parentId"
   | "type"
   | "tag"
   | "description"
@@ -57,7 +60,7 @@ export async function getInstrument(id: string): Promise<Instrument> {
   return data;
 }
 
-export type InstrumentInput = Partial<Omit<Instrument, "id" | "status" | "derivedStatus" | "nextDueDate" | "calibrations" | "client">>;
+export type InstrumentInput = Partial<Omit<Instrument, "id" | "status" | "derivedStatus" | "nextDueDate" | "calibrations" | "client" | "parent" | "children">>;
 
 export async function createInstrument(input: InstrumentInput): Promise<Instrument> {
   const { data } = await api.post<Instrument>("/instruments", input);
@@ -108,6 +111,8 @@ export async function getInstrumentAttachmentUrl(instrumentId: string, attachmen
 /** O que esta pendurado no ativo - a tela mostra antes de perguntar "tem certeza?". */
 export interface ImpactoDaRemocao {
   calibracoes: number;
+  /** Equipamentos dentro dele: sobem um nivel, nao somem. */
+  dentro: number;
 }
 
 export async function getImpactoDaRemocao(id: string): Promise<ImpactoDaRemocao> {
